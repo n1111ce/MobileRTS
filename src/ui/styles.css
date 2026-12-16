@@ -910,4 +910,113 @@
   animation: orbPulse 1.2s infinite;
 }
 
+/* FANNED RADIAL UNIT MENU (Grows from UNITS Orb!) */
+.unit-fan-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 36;
+  background: rgba(6, 8, 11, 0.36);
+  display: none;
+  pointer-events: auto;
+}
+
+.unit-fan-overlay.open {
+  display: block;
+}
+
+.unit-fan-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* Ergonomic Left-Thumb Group & Modifier Strip while Right Thumb operates the Fan */
+.fan-left-strip {
+  position: fixed;
+  left: 10px;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 190px);
+  z-index: 44;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: auto;
+}
+
+.fan-mod-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 72px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(15, 19, 25, 0.94);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+}
+
+.fan-mod-btn small {
+  color: var(--accent-amber);
+  font-size: 9.5px;
+}
+
+.fan-mod-btn.active-add {
+  background: rgba(79, 209, 139, 0.22);
+  border-color: var(--accent-emerald);
+  color: var(--accent-emerald);
+}
+
+.fan-mod-btn.active-sub {
+  background: rgba(224, 82, 82, 0.22);
+  border-color: var(--accent-crimson);
+  color: #fca5a5;
+}
+
+.fan-mod-btn.danger {
+  border-color: rgba(224, 82, 82, 0.55);
+  color: #fca5a5;
+}
+
+.fan-mod-sep {
+  height: 1px;
+  background: rgba(212, 162, 76, 0.28);
+  margin: 2px 0;
+}
+
+.fan-qty-badge {
+  position: fixed;
+  z-index: 48;
+  transform: translate(-50%, -50%);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(11, 14, 18, 0.96);
+  border: 1.5px solid var(--accent-emerald);
+  color: var(--accent-emerald);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.75);
+}
+
+.fan-qty-badge.visible {
+  display: block;
+}
+
+.fan-qty-badge.map-snap {
+  border-color: #fde68a;
+  color: #fde68a;
+  background: rgba(34, 26, 10, 0.96);
+}
+
+
 

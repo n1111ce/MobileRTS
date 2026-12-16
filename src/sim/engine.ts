@@ -545,7 +545,11 @@ export class GameSimulation {
     return this.state.units.filter((u) => u.team === team && u.selected);
   }
 
-  selectByFilter(team: TeamId, filter: 'all' | 'combat' | 'g1' | 'g2' | 'g3' | UnitRole): number {
+  selectByFilter(
+    team: TeamId,
+    filter: 'all' | 'combat' | 'g1' | 'g2' | 'g3' | UnitRole,
+    mode: 'replace' | 'add' | 'remove' = 'replace'
+  ): number {
     let count = 0;
     for (const u of this.state.units) {
       if (u.team !== team) continue;
@@ -556,8 +560,12 @@ export class GameSimulation {
       else if (filter === 'g2') match = u.controlGroup === 2;
       else if (filter === 'g3') match = u.controlGroup === 3;
       else match = u.role === filter;
-      u.selected = match;
-      if (match) count++;
+
+      if (mode === 'replace') u.selected = match;
+      else if (mode === 'add' && match) u.selected = true;
+      else if (mode === 'remove' && match) u.selected = false;
+
+      if (u.selected) count++;
     }
     return count;
   }
@@ -566,6 +574,21 @@ export class GameSimulation {
     for (const u of this.state.units) {
       if (u.team === team) u.selected = false;
     }
+  }
+
+  getSelectedCentroid(team: TeamId): Vec2 | null {
+    let sx = 0;
+    let sy = 0;
+    let count = 0;
+    for (const u of this.state.units) {
+      if (u.team === team && u.selected && u.hp > 0) {
+        sx += u.x;
+        sy += u.y;
+        count++;
+      }
+    }
+    if (count === 0) return null;
+    return { x: sx / count, y: sy / count };
   }
 
   /**
@@ -597,11 +620,26 @@ export class GameSimulation {
     defId: string,
     count: number,
     visibleRect?: { left: number; top: number; width: number; height: number },
-    focusPoint?: Vec2
+    focusPoint?: Vec2,
+    mode: 'replace' | 'add' | 'remove' = 'replace'
   ): number {
-    this.clearSelection(team);
+    if (mode === 'replace') {
+      this.clearSelection(team);
+    }
     const candidates = this.state.units.filter((u) => {
-      if (u.team !== team || u.defId !== defId || u.hp <= 0) return false;
+      if (u.team !== team || u.hp <= 0) return false;
+      if (defId === '__combat__') {
+        if (u.role === 'worker') return false;
+      } else if (defId === '__g1__') {
+        if (u.controlGroup !== 1) return false;
+      } else if (defId === '__g2__') {
+        if (u.controlGroup !== 2) return false;
+      } else if (defId === '__g3__') {
+        if (u.controlGroup !== 3) return false;
+      } else if (u.defId !== defId) {
+        return false;
+      }
+
       if (visibleRect) {
         if (
           u.x < visibleRect.left ||
@@ -621,7 +659,7 @@ export class GameSimulation {
 
     const n = Math.min(candidates.length, Math.max(1, Math.round(count)));
     for (let i = 0; i < n; i++) {
-      candidates[i].selected = true;
+      candidates[i].selected = mode !== 'remove';
     }
     return n;
   }

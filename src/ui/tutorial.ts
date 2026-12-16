@@ -1,5 +1,6 @@
 import type { GameSimulation } from '../sim/engine';
 import type { CommandDeck } from './commandDeck';
+import { haptics } from './haptics';
 
 interface TutorialStep {
   event?: string;
@@ -12,9 +13,9 @@ interface TutorialStep {
 const STEPS: TutorialStep[] = [
   {
     event: 'partial_select',
-    title: '1/11 • SPLIT A SQUAD',
+    title: '1/11 • FANNED UNIT SELECTOR',
     instruction:
-      'Tap UNITS (right) → drag DOWN on MAR (On Screen) to pick 1–3 Marines. (Tap UNITS again anytime to close.)',
+      'Tap UNITS (right) to open the fan → hold on MAR for a moment until it locks, then slide IN/OUT to pick 1–3 Marines! (Outer rim = Whole Map; double-tap UNITS anytime to jump to selection.)',
     highlightOrb: 'units',
   },
   {
@@ -145,6 +146,7 @@ export class InteractiveTutorial {
   }
 
   private advance(): void {
+    haptics.confirm();
     this.stepIdx++;
     if (this.stepIdx >= STEPS.length) {
       this.onToast('MISSION ACCOMPLISHED — TUTORIAL COMPLETE!');

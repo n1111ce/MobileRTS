@@ -10,6 +10,7 @@ import { GameSimulation } from './sim/engine';
 import type { OrderType } from './sim/state';
 import { dist, type Vec2 } from './sim/vec';
 import { CommandDeck } from './ui/commandDeck';
+import { haptics } from './ui/haptics';
 import { InteractiveTutorial } from './ui/tutorial';
 import './ui/styles.css';
 
@@ -346,12 +347,14 @@ canvas.addEventListener('pointerdown', (e) => {
     placementWorldPos = world;
     const placed = sim.placeBuilding(0, placingBuildingDefId, world.x, world.y);
     if (placed) {
+      haptics.confirm();
       showToast(`Constructing ${sim.getBuildingDef(placingBuildingDefId).name}`);
       tutorial.notify('build_placed');
       placingBuildingDefId = null;
       placementWorldPos = null;
       updateStatusBanner();
     } else {
+      haptics.warn();
       const chk = sim.canPlaceBuilding(0, placingBuildingDefId, world.x, world.y);
       showToast(chk.reason ?? 'Cannot build here');
     }

@@ -1,10 +1,11 @@
 import { FACTIONS } from '../data/factions';
-import type { UnitDef } from '../data/types';
 import type { Camera } from '../render/camera';
 import { drawUnitGlyph } from '../render/unitGlyph';
 import type { GameSimulation } from '../sim/engine';
 import type { OrderType } from '../sim/state';
 import { clamp, computePathLength, type Vec2 } from '../sim/vec';
+import { haptics } from './haptics';
+import { UnitFanMenu } from './unitFan';
 
 export type ActiveOverlay = null | 'radar' | 'build' | 'orders' | 'train' | 'units';
 
@@ -30,30 +31,31 @@ interface OrbDragState {
 /**
  * The 5-Orb Thumb Arc Tactical Command Deck:
  *   1. Far Left:      RADAR  (Tap = 5x7 Radar, Swipe = Step Grid-by-Grid, Far Swipe Down = Snap Home Base)
- *   2. Bottom Left:   BUILD  (Blueprint hex + build arc; Tap = Compact Build Grid, Drag = Quick-Flick)
- *   3. Bottom Center: ORDERS (4-way tactical dial; Tap = Order Grid + Mine, Drag = Instant Flick)
- *   4. Bottom Right:  TRAIN  (Dual unit/tech gauge; Tap = Tabbed Units/Tech Menu, Drag = Quick-Train)
- *   5. Far Right:     UNITS  (Live selected unit silhouettes; Tap = Split Map/Screen Selector,
- *                             Drag Down = DESELECT ALL, Drag Up/Left/Right = Quick Groups)
+ *   2. Bottom Left:   BUILD  (Tap = Circular Build Wheel, Drag = Quick-Flick)
+ *   3. Bottom Center: ORDERS (Tap = Circular Orders Wheel, Drag = Instant Flick)
+ *   4. Bottom Right:  TRAIN  (Tap = Tabbed Units/Tech Menu, Drag = Quick-Train)
+ *   5. Far Right:     UNITS  (Tap = Fanned Radial Unit Selector, Double-Tap = Jump to Selected Units,
+ *                             Swipe Down = Clear Selection, Left-Thumb Strip = +ADD/-SUB/SET G1-G3)
  */
 export class CommandDeck {
   activeOverlay: ActiveOverlay = null;
   activeOrderMode: OrderType = 'attack_move';
   radarMode: 'camera' | 'command' = 'camera';
   trainTab: 'units' | 'tech' = 'units';
-  assignGroupMode = false;
 
   joystickVec: Vec2 = { x: 0, y: 0 };
 
   private sim: GameSimulation;
   private camera: Camera;
   private callbacks: DeckCallbacks;
+  private unitFan!: UnitFanMenu;
 
   private root: HTMLElement;
   private dockEl!: HTMLElement;
   private backdropEl!: HTMLElement;
   private overlayCardEl!: HTMLElement;
   private flickEl!: HTMLElement;
+  private unitsOrbEl!: HTMLElement;
 
   // HUD top elements
   private mineralsEl!: HTMLElement;
@@ -73,6 +75,7 @@ export class CommandDeck {
   private radarDrawPath: Vec2[] | null = null;
 
   private dragState: OrbDragState | null = null;
+  private lastUnitsTapTime = 0;
   private lastOverlayRenderTime = 0;
 
   constructor(
@@ -86,11 +89,17 @@ export class CommandDeck {
     this.camera = camera;
     this.callbacks = callbacks;
     this.mountDom();
+    this.unitFan = new UnitFanMenu(this.root, sim, camera, {
+      onClose: () => this.closeOverlay(),
+      onToast: callbacks.onToast,
+      onTutorialEvent: callbacks.onTutorialEvent,
+    });
   }
 
   rebind(sim: GameSimulation, camera: Camera): void {
     this.sim = sim;
     this.camera = camera;
+    this.unitFan.rebind(sim, camera);
     this.closeOverlay();
     this.activeOrderMode = 'attack_move';
     this.joystickVec = { x: 0, y: 0 };
@@ -155,6 +164,7 @@ export class CommandDeck {
     this.ordersOrbCanvas = this.dockEl.querySelector('.orb-orders canvas')!;
     this.trainOrbCanvas = this.dockEl.querySelector('.orb-train canvas')!;
     this.unitsOrbCanvas = this.dockEl.querySelector('.orb-units canvas')!;
+    this.unitsOrbEl = this.dockEl.querySelector('.orb-units')!;
     this.ordersOrbLabel = this.dockEl.querySelector('[data-k="ord-lbl"]')!;
 
     this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {
@@ -253,6 +263,24 @@ export class CommandDeck {
     this.joystickVec = { x: 0, y: 0 };
 
     if (!ds.dragged) {
+      // Double-tapping UNITS orb jumps camera straight to selected units!
+      if (ds.orb === 'units') {
+        const now = performance.now();
+        if (now - this.lastUnitsTapTime < 330) {
+          this.lastUnitsTapTime = 0;
+          const centroid = this.sim.getSelectedCentroid(0);
+          if (centroid) {
+            this.closeOverlay();
+            this.camera.jumpToWorld(centroid.x, centroid.y);
+            haptics.snapHeavy();
+            this.callbacks.onToast('Centered on selected units');
+            return;
+          }
+        }
+        this.lastUnitsTapTime = now;
+      }
+
+      haptics.tap();
       if (this.activeOverlay === ds.orb) {
         this.closeOverlay();
       } else {
@@ -268,18 +296,21 @@ export class CommandDeck {
     if (ds.orb === 'radar') {
       if (dir === 'down' && dy > 66) {
         this.camera.jumpToWorld(this.sim.state.map.playerStart.x, this.sim.state.map.playerStart.y);
+        haptics.snapHeavy();
         this.callbacks.onToast('Snapped to South Base (C7)');
         this.callbacks.onTutorialEvent?.('radar_home');
       } else {
         const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
         const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
         const stepped = this.camera.stepSector(dc, dr);
+        haptics.tick();
         this.callbacks.onToast(`Sector ${stepped.label}`);
         this.callbacks.onTutorialEvent?.('radar_step');
       }
       return;
     }
 
+    haptics.tap();
     this.executeFlickAction(ds.orb, dir);
   }
 
@@ -402,11 +433,18 @@ export class CommandDeck {
   }
 
   openOverlay(which: Exclude<ActiveOverlay, null>): void {
+    this.unitFan.close();
     this.activeOverlay = which;
     this.dockEl.classList.add('has-open');
     this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {
       el.classList.toggle('is-open', el.dataset.orb === which);
     });
+
+    if (which === 'units') {
+      this.backdropEl.classList.remove('open');
+      this.unitFan.open(this.unitsOrbEl);
+      return;
+    }
 
     // Anchor bloom animation directly to the tapped orb's position
     const originMap: Record<Exclude<ActiveOverlay, null>, string> = {
@@ -432,6 +470,7 @@ export class CommandDeck {
     this.activeOverlay = null;
     this.expandedRadarCanvas = null;
     this.radarDrawPath = null;
+    this.unitFan.close();
     this.flickEl.classList.remove('visible');
     this.dockEl.classList.remove('has-open');
     this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {
@@ -448,7 +487,6 @@ export class CommandDeck {
     else if (this.activeOverlay === 'build') this.renderBuildOverlay();
     else if (this.activeOverlay === 'orders') this.renderOrdersOverlay();
     else if (this.activeOverlay === 'train') this.renderTrainOverlay();
-    else if (this.activeOverlay === 'units') this.renderUnitsOverlay();
   }
 
   private renderRadarOverlay(): void {
@@ -737,9 +775,11 @@ export class CommandDeck {
       btn.addEventListener('click', () => {
         const id = btn.dataset.u!;
         if (this.sim.trainUnit(0, id)) {
+          haptics.tap();
           this.callbacks.onTutorialEvent?.('train_unit');
           this.renderTrainOverlay();
         } else {
+          haptics.warn();
           const chk = this.sim.canTrainUnit(0, id);
           this.callbacks.onToast(chk.reason ?? 'Cannot train');
         }
@@ -749,10 +789,12 @@ export class CommandDeck {
       btn.addEventListener('click', () => {
         const id = btn.dataset.up!;
         if (this.sim.startResearch(0, id)) {
+          haptics.confirm();
           this.callbacks.onToast(`Researching ${this.sim.getUpgradeDef(id).name}`);
           this.callbacks.onTutorialEvent?.('research_started');
           this.renderTrainOverlay();
         } else {
+          haptics.warn();
           const chk = this.sim.canStartResearch(0, id);
           this.callbacks.onToast(chk.reason ?? 'Cannot research');
         }
@@ -761,189 +803,8 @@ export class CommandDeck {
   }
 
   /**
-   * SPLIT UNIT SELECTION MATRIX:
-   * - LEFT Column:  All units across the WHOLE MAP
-   * - RIGHT Column: Units visible ON SCREEN RIGHT NOW
-   * - Every tile draws the unit's actual sci-fi silhouette on Canvas.
-   * - Tap = Select ALL of that unit type.
-   * - Drag Up/Down = Choose exact count (down to 1, up to MAX)!
-   */
-  private renderUnitsOverlay(): void {
-    const faction = FACTIONS[this.sim.state.players[0].faction];
-    const unitDefs = faction.units;
-    const myUnits = this.sim.state.units.filter((u) => u.team === 0);
-    const view = this.camera.getVisibleWorldRect();
-
-    const isOnScreen = (u: (typeof myUnits)[number]) =>
-      u.x >= view.left &&
-      u.x <= view.left + view.width &&
-      u.y >= view.top &&
-      u.y <= view.top + view.height;
-
-    const countMap = (defId: string) => myUnits.filter((u) => u.defId === defId).length;
-    const countScreen = (defId: string) =>
-      myUnits.filter((u) => u.defId === defId && isOnScreen(u)).length;
-
-    const buildTile = (u: UnitDef, count: number, scope: 'map' | 'screen') => `
-      <div class="unit-tile ${count === 0 ? 'empty' : ''}" data-ut="${u.id}" data-scope="${scope}" data-max="${count}">
-        <div class="unit-tile-fill"></div>
-        <canvas width="56" height="56" data-shape="${u.shape}"></canvas>
-        <div class="unit-tile-info">
-          <span class="unit-tile-name">${u.shortName}</span>
-          <span class="unit-tile-cnt" data-cnt-lbl="1">×${count}</span>
-        </div>
-      </div>
-    `;
-
-    const leftTiles = unitDefs.map((u) => buildTile(u, countMap(u.id), 'map')).join('');
-    const rightTiles = unitDefs.map((u) => buildTile(u, countScreen(u.id), 'screen')).join('');
-
-    this.overlayCardEl.innerHTML = `
-      <div class="overlay-header">
-        <span class="overlay-title">Unit Roster</span>
-        <span class="overlay-hint">TAP ORB TO CLOSE</span>
-      </div>
-      <div class="radar-toolbar">
-        <button class="pill-btn" data-sel="combat">ALL</button>
-        <button class="pill-btn" data-grp="1">G1</button>
-        <button class="pill-btn" data-grp="2">G2</button>
-        <button class="pill-btn" data-grp="3">G3</button>
-        <button class="pill-btn ${this.assignGroupMode ? 'active' : ''}" data-am="1">SET G#</button>
-        <button class="pill-btn danger" data-clr="1">CLR</button>
-      </div>
-      <div class="unit-split-cols">
-        <div class="unit-col">
-          <div class="unit-col-hdr map-hdr">WHOLE MAP</div>
-          ${leftTiles}
-        </div>
-        <div class="unit-col">
-          <div class="unit-col-hdr scr-hdr">ON SCREEN</div>
-          ${rightTiles}
-        </div>
-      </div>
-      <div class="section-label">Tap unit = ALL • Drag ↓ for 1 unit, ↑ for MAX</div>
-    `;
-
-    // Render crisp sci-fi silhouettes onto every unit tile canvas
-    this.overlayCardEl.querySelectorAll<HTMLCanvasElement>('canvas[data-shape]').forEach((cv) => {
-      const c = cv.getContext('2d');
-      if (!c) return;
-      drawUnitGlyph(
-        c,
-        cv.dataset.shape as UnitDef['shape'],
-        28,
-        28,
-        15,
-        faction.primaryColor,
-        faction.secondaryColor
-      );
-    });
-
-    this.overlayCardEl.querySelector('[data-clr]')!.addEventListener('click', () => {
-      this.sim.clearSelection(0);
-      this.callbacks.onToast('Selection cleared');
-      this.closeOverlay();
-    });
-    this.overlayCardEl.querySelector('[data-am]')!.addEventListener('click', () => {
-      this.assignGroupMode = !this.assignGroupMode;
-      this.renderUnitsOverlay();
-    });
-    this.overlayCardEl.querySelector('[data-sel="combat"]')!.addEventListener('click', () => {
-      const n = this.sim.selectByFilter(0, 'combat');
-      this.callbacks.onToast(`Selected ${n} combat units`);
-      this.closeOverlay();
-    });
-    this.overlayCardEl.querySelectorAll<HTMLElement>('[data-grp]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const g = Number(btn.dataset.grp) as 1 | 2 | 3;
-        if (this.assignGroupMode) {
-          const n = this.sim.assignSelectedToGroup(0, g);
-          this.assignGroupMode = false;
-          this.callbacks.onToast(`Saved ${n} units to G${g}`);
-          this.renderUnitsOverlay();
-        } else {
-          const n = this.sim.selectByFilter(0, `g${g}` as 'g1' | 'g2' | 'g3');
-          this.callbacks.onToast(`Selected G${g} (${n})`);
-          this.closeOverlay();
-        }
-      });
-    });
-
-    // Bind Tap (select all) + Vertical Drag Up/Down (choose 1..MAX quantity) on every unit tile!
-    this.overlayCardEl.querySelectorAll<HTMLElement>('.unit-tile').forEach((tile) => {
-      const maxCount = Number(tile.dataset.max);
-      if (maxCount <= 0) return;
-
-      const defId = tile.dataset.ut!;
-      const scope = tile.dataset.scope as 'map' | 'screen';
-      const fillEl = tile.querySelector<HTMLElement>('.unit-tile-fill')!;
-      const cntLbl = tile.querySelector<HTMLElement>('[data-cnt-lbl]')!;
-      const uDef = this.sim.getUnitDef(defId);
-
-      let activePtr: number | null = null;
-      let startY = 0;
-      let dragging = false;
-      let chosenCount = maxCount;
-
-      tile.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
-        tile.setPointerCapture(e.pointerId);
-        activePtr = e.pointerId;
-        startY = e.clientY;
-        dragging = false;
-        chosenCount = maxCount;
-        tile.classList.add('dragging');
-      });
-
-      tile.addEventListener('pointermove', (e) => {
-        if (activePtr !== e.pointerId) return;
-        e.stopPropagation();
-        const dy = e.clientY - startY;
-        if (Math.abs(dy) > 10) {
-          dragging = true;
-        }
-        if (!dragging) return;
-
-        // Dragging down (dy > 0) scales smoothly down to 1; dragging up (dy <= 0) scales up to maxCount!
-        // 110px downward travel reaches 1 unit cleanly on any phone screen.
-        const maxDragPx = 110;
-        const ratio = clamp(1 - dy / maxDragPx, 0, 1);
-        chosenCount = maxCount === 1 ? 1 : Math.round(1 + ratio * (maxCount - 1));
-
-        fillEl.style.height = `${Math.round((chosenCount / maxCount) * 100)}%`;
-        cntLbl.textContent = `${chosenCount}/${maxCount}`;
-        this.showFlickLabel(e.clientX, e.clientY, `${chosenCount} / ${maxCount} ${uDef.shortName}`);
-      });
-
-      const finishTile = (e: PointerEvent) => {
-        if (activePtr !== e.pointerId) return;
-        e.stopPropagation();
-        activePtr = null;
-        tile.classList.remove('dragging');
-        this.flickEl.classList.remove('visible');
-
-        const countToSelect = dragging ? chosenCount : maxCount;
-        const rect = scope === 'screen' ? this.camera.getVisibleWorldRect() : undefined;
-        const n = this.sim.selectUnitsByDef(0, defId, countToSelect, rect, {
-          x: this.camera.x,
-          y: this.camera.y,
-        });
-        this.callbacks.onToast(
-          `Selected ${n} ${uDef.name}${n > 1 ? 's' : ''} (${scope === 'screen' ? 'Screen' : 'Map'})`
-        );
-        if (dragging && n < maxCount) {
-          this.callbacks.onTutorialEvent?.('partial_select');
-        }
-        this.closeOverlay();
-      };
-
-      tile.addEventListener('pointerup', finishTile);
-      tile.addEventListener('pointercancel', finishTile);
-    });
-  }
-
-  /**
-   * Called each render frame to keep HUD readouts and all 5 live orb instruments updated.
+   * Called each render frame to keep HUD readouts, all 5 live orb instruments,
+   * and the Fanned Unit Menu updated smoothly.
    */
   updateVisuals(): void {
     const p = this.sim.state.players[0];
@@ -962,7 +823,9 @@ export class CommandDeck {
     this.drawTrainOrb();
     this.drawUnitsOrb();
 
-    if (this.activeOverlay === 'radar' && this.expandedRadarCanvas) {
+    if (this.unitFan.isOpen) {
+      this.unitFan.render();
+    } else if (this.activeOverlay === 'radar' && this.expandedRadarCanvas) {
       this.drawExpandedRadar();
     } else if (
       (this.activeOverlay === 'train' || this.activeOverlay === 'build') &&
