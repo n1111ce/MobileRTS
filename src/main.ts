@@ -10,6 +10,7 @@ import { GameSimulation } from './sim/engine';
 import type { OrderType } from './sim/state';
 import { dist, type Vec2 } from './sim/vec';
 import { CommandDeck } from './ui/commandDeck';
+import { InteractiveTutorial } from './ui/tutorial';
 import './ui/styles.css';
 
 const appEl = document.getElementById('app')!;
@@ -126,6 +127,7 @@ function autoPlaceBuildingForPlayer(defId: string): void {
     const y = anchor.y + Math.sin(angle) * radius - 40;
     if (sim.placeBuilding(0, defId, x, y)) {
       showToast(`Building ${def.name} at base!`);
+      tutorial.notify('build_placed');
       placingBuildingDefId = null;
       placementWorldPos = null;
       updateStatusBanner();
@@ -156,7 +158,12 @@ const deck = new CommandDeck(appEl, sim, camera, {
     paused = true;
     showLaunchModal(true);
   },
+  onTutorialEvent: (evt) => {
+    tutorial.notify(evt);
+  },
 });
+
+const tutorial = new InteractiveTutorial(appEl, deck, showToast);
 
 // Launch / Faction Select / Victory Modal
 const modalEl = document.createElement('div');
@@ -181,44 +188,6 @@ function runOtaCheck(showToastOnDone = false): void {
     if (showToastOnDone && (info.state === 'up_to_date' || info.state === 'error')) {
       showToast(info.message);
     }
-  });
-}
-
-function showTutorialModal(isMidMatch = false): void {
-  modalEl.innerHTML = `
-    <div class="modal-box">
-      <div class="game-logo">
-        <h1>FIELD MANUAL</h1>
-        <p>Tactical Instrument Orbs &amp; Controls</p>
-      </div>
-      <div class="tutorial-card">
-        <div class="tutorial-item">
-          <h4>1. THE 5 INSTRUMENT ORBS (TAP vs FLICK)</h4>
-          <p>Each orb is a live tactical gauge: <b>RADAR</b> (sonar + viewport), <b>BUILD</b> (blueprint + build arc), <b>ORDERS</b> (4-way compass dial), <b>TRAIN</b> (outer green unit ring + inner amber tech ring), and <b>UNITS</b> (live silhouettes of your selected units). <b>Tap</b> to open full controls; <b>Hold &amp; Drag</b> for instant flick shortcuts.</p>
-        </div>
-        <div class="tutorial-item">
-          <h4>2. UNITS ORB — LIVE ICONS &amp; SWIPE DOWN TO CLEAR</h4>
-          <p>Your currently selected unit silhouettes &amp; count are drawn right on the <b>UNITS</b> orb. <b>Swipe your thumb DOWN</b> (↓CLR) on the UNITS orb at any time to instantly deselect all units.</p>
-        </div>
-        <div class="tutorial-item">
-          <h4>3. SPLIT UNIT MENU (MAP vs SCREEN + DRAG QUANTITY)</h4>
-          <p>Tap <b>UNITS</b> to open the split roster: <b>LEFT = Whole Map</b>, <b>RIGHT = On Screen Now</b>. <b>Tap</b> any drawn unit tile to select ALL of them. <b>Drag DOWN</b> on a tile to reduce down to <b>1 unit</b>, or <b>UP</b> to max—perfect for peeling off exact flank squads!</p>
-        </div>
-        <div class="tutorial-item">
-          <h4>4. 5×7 ODD RADAR &amp; FINGER-DRAWN FLANKS</h4>
-          <p>Column <b>C</b> is dead-center (<b>C7</b> = South HQ, <b>C4</b> = Midfield, <b>C1</b> = Enemy HQ). Drag across the battlefield (or Radar in <b>DRAW FLANK</b> mode) to sketch curved paths with <b>2.5s ETA dots</b> and time multi-army collisions.</p>
-        </div>
-        <div class="tutorial-item">
-          <h4>5. MACRO WHILE FIGHTING + LIVE OTA UPDATES</h4>
-          <p>Use the thumb-zone <b>AUTO-BUILD</b> bar above the orbs to build at base without panning home, and queue units remotely in <b>TRAIN</b>. Signed OTA updates download automatically with zero APK reinstalls.</p>
-        </div>
-      </div>
-      <button class="primary-cta" data-back="1">BACK TO COMMAND MENU</button>
-    </div>
-  `;
-  modalEl.classList.remove('hidden');
-  modalEl.querySelector('[data-back]')!.addEventListener('click', () => {
-    showLaunchModal(isMidMatch);
   });
 }
 
@@ -253,7 +222,7 @@ function showLaunchModal(isMidMatch = false): void {
       <div class="radar-toolbar" style="margin-bottom:0">${enemyBtns}</div>
       <button class="primary-cta" data-start="1">${isMidMatch ? 'START NEW MATCH' : 'DEPLOY TO BATTLEFIELD'}</button>
       ${isMidMatch ? '<button class="secondary-cta" data-resume="1">RESUME CURRENT MATCH</button>' : ''}
-      <button class="secondary-cta" data-tutorial="1">HOW TO PLAY / CONTROLS TUTORIAL</button>
+      <button class="secondary-cta" data-tutorial="1">PLAY INTERACTIVE TUTORIAL</button>
       <div class="ota-bar">
         <span data-ota-msg="1">${otaStatus.message}</span>
         <button data-ota-chk="1">CHECK OTA</button>
@@ -277,11 +246,13 @@ function showLaunchModal(isMidMatch = false): void {
   });
 
   modalEl.querySelector('[data-start]')!.addEventListener('click', () => {
-    startNewMatch();
+    startNewMatch(false);
   });
 
   modalEl.querySelector('[data-tutorial]')!.addEventListener('click', () => {
-    showTutorialModal(isMidMatch);
+    selectedPlayerFaction = 'terran';
+    selectedEnemyFaction = 'swarm';
+    startNewMatch(true);
   });
 
   modalEl.querySelector('[data-ota-chk]')!.addEventListener('click', () => {
@@ -328,7 +299,7 @@ function showVictoryModal(winner: 0 | 1): void {
   modalEl.querySelector('[data-menu]')!.addEventListener('click', () => showLaunchModal(false));
 }
 
-function startNewMatch(): void {
+function startNewMatch(withTutorial = false): void {
   sim = new GameSimulation(DEFAULT_MAP, selectedPlayerFaction, selectedEnemyFaction);
   ai = new AiCommander();
   camera = new Camera(DEFAULT_MAP);
@@ -343,7 +314,13 @@ function startNewMatch(): void {
   paused = false;
   updateStatusBanner();
   modalEl.classList.add('hidden');
-  showToast(`Deployed as ${FACTIONS[selectedPlayerFaction].name}!`);
+  if (withTutorial) {
+    tutorial.start();
+    showToast('Live Interactive Tutorial Started!');
+  } else {
+    tutorial.stop();
+    showToast(`Deployed as ${FACTIONS[selectedPlayerFaction].name}!`);
+  }
 }
 
 // Canvas resize handling (DPR crispness)
@@ -360,7 +337,7 @@ function resizeCanvas(): void {
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
-// Battlefield Direct Touch / Mouse Input (Tap-Order, Draw Flanking Path, Place Building)
+// Battlefield Direct Touch / Mouse Input (Tap-Order, Tap-Minerals-to-Mine, Draw Flanking Path, Place Building)
 canvas.addEventListener('pointerdown', (e) => {
   if (paused || deck.activeOverlay !== null) return;
   const world = camera.screenToWorld(e.clientX, e.clientY);
@@ -370,6 +347,7 @@ canvas.addEventListener('pointerdown', (e) => {
     const placed = sim.placeBuilding(0, placingBuildingDefId, world.x, world.y);
     if (placed) {
       showToast(`Constructing ${sim.getBuildingDef(placingBuildingDefId).name}`);
+      tutorial.notify('build_placed');
       placingBuildingDefId = null;
       placementWorldPos = null;
       updateStatusBanner();
@@ -418,10 +396,22 @@ function finishBattlefieldStroke(e: PointerEvent): void {
   const endWorld = pts[pts.length - 1];
   const isTap = pts.length <= 2 && dist(pts[0], endWorld) < 35;
 
-  // Check if player tapped a friendly unit when nothing is selected (or double-tapped to select nearby)
   let selected = sim.getSelectedUnits(0);
   if (isTap) {
-    // Check if tapped an enemy to focus fire
+    // 1. If workers are selected and player tapped near a Mineral Patch, send them back to mine!
+    const hasSelectedWorkers = selected.some((u) => u.role === 'worker');
+    if (hasSelectedWorkers) {
+      const mineral = sim.state.resources.find(
+        (r) => r.kind === 'minerals' && r.amount > 0 && dist(r, endWorld) <= 48
+      );
+      if (mineral) {
+        const n = sim.issueGatherOrderToSelected(0, mineral.id);
+        showToast(`${n} worker${n > 1 ? 's' : ''} mining minerals`);
+        return;
+      }
+    }
+
+    // 2. Check if tapped an enemy to focus fire
     const enemyUnit = sim.state.units.find(
       (u) => u.team === 1 && dist(u, endWorld) <= u.radius + 26
     );
@@ -438,13 +428,12 @@ function finishBattlefieldStroke(e: PointerEvent): void {
       return;
     }
 
-    // Check if tapped a friendly unit when no units selected
+    // 3. Check if tapped a friendly unit when no units selected
     if (selected.length === 0) {
       const friendly = sim.state.units.find(
         (u) => u.team === 0 && dist(u, endWorld) <= u.radius + 32
       );
       if (friendly) {
-        // Select nearby friendly units of same role!
         for (const u of sim.state.units) {
           if (u.team === 0 && u.role === friendly.role && dist(u, friendly) < 220) {
             u.selected = true;
@@ -465,9 +454,11 @@ function finishBattlefieldStroke(e: PointerEvent): void {
     selected = sim.getSelectedUnits(0);
   }
 
-  // Issue tap or drawn flanking course!
   const orderToUse: OrderType = !isTap && activeOrderMode === 'attack_move' ? 'attack_move' : activeOrderMode;
   sim.issuePathOrderToSelected(0, orderToUse, pts);
+  if (!isTap && pts.length > 2) {
+    tutorial.notify('draw_path');
+  }
 }
 
 canvas.addEventListener('pointerup', finishBattlefieldStroke);

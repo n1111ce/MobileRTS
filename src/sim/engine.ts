@@ -527,6 +527,30 @@ export class GameSimulation {
     }
   }
 
+  /**
+   * Sends selected workers back to harvest minerals (optionally targeting a specific patch,
+   * otherwise spreading smartly across the least-crowded patches near HQ).
+   */
+  issueGatherOrderToSelected(team: TeamId, preferredNodeId: number | null = null): number {
+    let count = 0;
+    for (const u of this.state.units) {
+      if (u.team !== team || !u.selected || u.role !== 'worker') continue;
+      u.order = 'gather';
+      u.waypoints = [];
+      u.targetEntityId = null;
+      u.harvestTargetId = preferredNodeId;
+      u.harvestState = u.carryMinerals > 0 ? 'returning' : 'to_node';
+      count++;
+    }
+    if (count > 0 && preferredNodeId !== null) {
+      const node = this.state.resources.find((r) => r.id === preferredNodeId);
+      if (node) {
+        this.addEffect('ping', node.x, node.y, 28, '#58a6ff', 0.45);
+      }
+    }
+    return count;
+  }
+
   selectUnitsByDef(
     team: TeamId,
     defId: string,
@@ -957,6 +981,31 @@ export class GameSimulation {
     }
   }
 
+  private pickBalancedMineralNode(team: TeamId, hq: BuildingEntity, excludeWorkerId: number): ResourceNode | null {
+    // Count how many friendly workers are already assigned to each mineral patch
+    const counts = new Map<number, number>();
+    for (const other of this.state.units) {
+      if (other.team === team && other.role === 'worker' && other.id !== excludeWorkerId && other.harvestTargetId !== null) {
+        counts.set(other.harvestTargetId, (counts.get(other.harvestTargetId) ?? 0) + 1);
+      }
+    }
+
+    let best: ResourceNode | null = null;
+    let bestScore = Infinity;
+    for (const r of this.state.resources) {
+      if (r.kind !== 'minerals' || r.amount <= 0) continue;
+      const assigned = counts.get(r.id) ?? 0;
+      const d = dist(hq, r);
+      // Strongly prefer empty (0) or single-worker (1) patches near HQ before doubling/tripling up
+      const score = d + assigned * 340 + (assigned >= 2 ? 420 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = r;
+      }
+    }
+    return best;
+  }
+
   private updateWorker(u: UnitEntity, def: UnitDef, dt: number): void {
     const harvestMult = 1 + this.getUpgradeBonus(u.team, 'harvestSpeed');
     const capacity = def.harvestCapacity ?? 10;
@@ -992,29 +1041,26 @@ export class GameSimulation {
       return;
     }
 
-    // Find mineral node
+    // Find assigned mineral node or pick the best load-balanced patch
     let node =
       u.harvestTargetId !== null
         ? this.state.resources.find((r) => r.id === u.harvestTargetId && r.amount > 0) ?? null
         : null;
 
     if (!node) {
-      let bestD = Infinity;
-      for (const r of this.state.resources) {
-        if (r.kind !== 'minerals' || r.amount <= 0) continue;
-        const d = distSq(hq, r);
-        if (d < bestD) {
-          bestD = d;
-          node = r;
-        }
-      }
+      node = this.pickBalancedMineralNode(u.team, hq, u.id);
       u.harvestTargetId = node ? node.id : null;
     }
 
     if (!node) return;
 
-    const dToNode = dist(u, node) - 20 - u.radius;
-    if (dToNode <= 16) {
+    // Subtle deterministic slot offset around the crystal so 2 workers mine side-by-side cleanly
+    const slotAngle = Math.atan2(hq.y - node.y, hq.x - node.x) + ((u.id % 3) - 1) * 0.42;
+    const mineX = node.x + Math.cos(slotAngle) * (20 + u.radius * 0.8);
+    const mineY = node.y + Math.sin(slotAngle) * (20 + u.radius * 0.8);
+
+    const dToSlot = dist(u, { x: mineX, y: mineY });
+    if (dToSlot <= 16 || dist(u, node) <= 24 + u.radius) {
       u.harvestState = 'mining';
       u.angle = Math.atan2(node.y - u.y, node.x - u.x);
       const richMult = node.rich ? 1.45 : 1;
@@ -1023,7 +1069,7 @@ export class GameSimulation {
       u.carryMinerals += mined;
     } else {
       u.harvestState = 'to_node';
-      this.steerUnitToward(u, node.x, node.y, def.speed, dt);
+      this.steerUnitToward(u, mineX, mineY, def.speed, dt);
     }
   }
 

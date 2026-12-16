@@ -72,11 +72,40 @@ export class Camera {
   }
 
   jumpToSector(col: number, row: number): void {
+    const c = clamp(col, 0, this.map.sectorCols - 1);
+    const r = clamp(row, 0, this.map.sectorRows - 1);
     const sectorW = this.map.width / this.map.sectorCols;
     const sectorH = this.map.height / this.map.sectorRows;
-    const cx = (col + 0.5) * sectorW;
-    const cy = (row + 0.5) * sectorH;
+    const cx = (c + 0.5) * sectorW;
+    const cy = (r + 0.5) * sectorH;
     this.jumpToWorld(cx, cy);
+  }
+
+  getCurrentSector(): { col: number; row: number } {
+    const col = clamp(
+      Math.floor((this.targetX / this.map.width) * this.map.sectorCols),
+      0,
+      this.map.sectorCols - 1
+    );
+    const row = clamp(
+      Math.floor((this.targetY / this.map.height) * this.map.sectorRows),
+      0,
+      this.map.sectorRows - 1
+    );
+    return { col, row };
+  }
+
+  stepSector(dCol: number, dRow: number): { col: number; row: number; label: string } {
+    const curr = this.getCurrentSector();
+    const nextCol = clamp(curr.col + dCol, 0, this.map.sectorCols - 1);
+    const nextRow = clamp(curr.row + dRow, 0, this.map.sectorRows - 1);
+    this.jumpToSector(nextCol, nextRow);
+    return { col: nextCol, row: nextRow, label: this.getSectorLabel(nextCol, nextRow) };
+  }
+
+  getSectorLabel(col: number, row: number): string {
+    const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+    return `${letters[col] ?? col}${row + 1}`;
   }
 
   panByVelocity(nx: number, ny: number, dt: number): void {

@@ -14,6 +14,7 @@ export interface DeckCallbacks {
   onStartRallyMode: () => void;
   onToast: (msg: string) => void;
   onOpenMenu: () => void;
+  onTutorialEvent?: (event: string) => void;
 }
 
 interface OrbDragState {
@@ -28,10 +29,10 @@ interface OrbDragState {
 
 /**
  * The 5-Orb Thumb Arc Tactical Command Deck:
- *   1. Far Left:      RADAR  (Live sonar + mini-map; Tap = 5x7 Radar, Drag = Analog Pan)
- *   2. Bottom Left:   BUILD  (Blueprint hex + build arc; Tap = Build Grid, Drag = Quick-Flick)
- *   3. Bottom Center: ORDERS (4-way tactical dial; Tap = Order Grid, Drag = Instant Flick)
- *   4. Bottom Right:  TRAIN  (Dual unit/tech gauge; Tap = Buy & Tech Menu, Drag = Quick-Train)
+ *   1. Far Left:      RADAR  (Tap = 5x7 Radar, Swipe = Step Grid-by-Grid, Far Swipe Down = Snap Home Base)
+ *   2. Bottom Left:   BUILD  (Blueprint hex + build arc; Tap = Compact Build Grid, Drag = Quick-Flick)
+ *   3. Bottom Center: ORDERS (4-way tactical dial; Tap = Order Grid + Mine, Drag = Instant Flick)
+ *   4. Bottom Right:  TRAIN  (Dual unit/tech gauge; Tap = Tabbed Units/Tech Menu, Drag = Quick-Train)
  *   5. Far Right:     UNITS  (Live selected unit silhouettes; Tap = Split Map/Screen Selector,
  *                             Drag Down = DESELECT ALL, Drag Up/Left/Right = Quick Groups)
  */
@@ -39,6 +40,7 @@ export class CommandDeck {
   activeOverlay: ActiveOverlay = null;
   activeOrderMode: OrderType = 'attack_move';
   radarMode: 'camera' | 'command' = 'camera';
+  trainTab: 'units' | 'tech' = 'units';
   assignGroupMode = false;
 
   joystickVec: Vec2 = { x: 0, y: 0 };
@@ -196,6 +198,12 @@ export class CommandDeck {
     };
   }
 
+  setHighlightedOrb(orb: OrbDragState['orb'] | null): void {
+    this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {
+      el.classList.toggle('tut-pulse', orb !== null && el.dataset.orb === orb);
+    });
+  }
+
   private onOrbPointerMove(e: PointerEvent): void {
     if (!this.dragState || e.pointerId !== this.dragState.pointerId) return;
     e.stopPropagation();
@@ -205,16 +213,24 @@ export class CommandDeck {
     this.dragState.currX = e.clientX;
     this.dragState.currY = e.clientY;
 
-    if (d > 14) {
+    if (d > 16) {
       this.dragState.dragged = true;
     }
 
     if (this.dragState.orb === 'radar') {
       if (this.dragState.dragged) {
-        const maxR = 46;
-        const mag = Math.min(1, d / maxR);
-        this.joystickVec = { x: (dx / (d || 1)) * mag, y: (dy / (d || 1)) * mag };
-        this.showFlickLabel(e.clientX, e.clientY, 'PAN CAMERA');
+        const dir = this.getFlickDirection(dx, dy);
+        if (dir === 'down' && dy > 66) {
+          this.showFlickLabel(e.clientX, e.clientY, '⌂ HOME BASE (C7)');
+        } else {
+          const curr = this.camera.getCurrentSector();
+          const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+          const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+          const nc = clamp(curr.col + dc, 0, this.sim.state.map.sectorCols - 1);
+          const nr = clamp(curr.row + dr, 0, this.sim.state.map.sectorRows - 1);
+          const arrow = dir === 'up' ? '↑' : dir === 'down' ? '↓' : dir === 'left' ? '←' : '→';
+          this.showFlickLabel(e.clientX, e.clientY, `${arrow} SECTOR ${this.camera.getSectorLabel(nc, nr)}`);
+        }
       }
       return;
     }
@@ -245,10 +261,26 @@ export class CommandDeck {
       return;
     }
 
-    if (ds.orb !== 'radar') {
-      const dir = this.getFlickDirection(ds.currX - ds.startX, ds.currY - ds.startY);
-      this.executeFlickAction(ds.orb, dir);
+    const dx = ds.currX - ds.startX;
+    const dy = ds.currY - ds.startY;
+    const dir = this.getFlickDirection(dx, dy);
+
+    if (ds.orb === 'radar') {
+      if (dir === 'down' && dy > 66) {
+        this.camera.jumpToWorld(this.sim.state.map.playerStart.x, this.sim.state.map.playerStart.y);
+        this.callbacks.onToast('Snapped to South Base (C7)');
+        this.callbacks.onTutorialEvent?.('radar_home');
+      } else {
+        const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+        const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+        const stepped = this.camera.stepSector(dc, dr);
+        this.callbacks.onToast(`Sector ${stepped.label}`);
+        this.callbacks.onTutorialEvent?.('radar_step');
+      }
+      return;
     }
+
+    this.executeFlickAction(ds.orb, dir);
   }
 
   private getFlickDirection(dx: number, dy: number): 'up' | 'down' | 'left' | 'right' {
@@ -320,6 +352,7 @@ export class CommandDeck {
       if (dir === 'down') {
         this.sim.clearSelection(0);
         this.callbacks.onToast('Selection cleared');
+        this.callbacks.onTutorialEvent?.('clear_selection');
         return;
       }
       const filter = dir === 'up' ? 'combat' : dir === 'left' ? 'g1' : 'g2';
@@ -344,6 +377,7 @@ export class CommandDeck {
     if (uDef) {
       if (this.sim.trainUnit(0, uDef.id)) {
         this.callbacks.onToast(`Queued ${uDef.name}`);
+        this.callbacks.onTutorialEvent?.('train_unit');
       } else {
         const chk = this.sim.canTrainUnit(0, uDef.id);
         this.callbacks.onToast(`${uDef.shortName}: ${chk.reason ?? 'Busy'}`);
@@ -538,11 +572,12 @@ export class CommandDeck {
   }
 
   private renderOrdersOverlay(): void {
-    const orders: { id: OrderType | 'rally'; icon: string; title: string; sub: string }[] = [
+    const orders: { id: OrderType | 'rally' | 'mine'; icon: string; title: string; sub: string }[] = [
       { id: 'attack_move', icon: '⚔', title: 'Attack-Move', sub: 'Advance & engage' },
       { id: 'move', icon: '➜', title: 'Flank Move', sub: 'Ignore until end' },
       { id: 'hold', icon: '🛡', title: 'Hold Ground', sub: 'Stop & defend' },
       { id: 'retreat', icon: '↩', title: 'Retreat HQ', sub: 'Pull back South' },
+      { id: 'mine', icon: '⛏', title: 'Mine Minerals', sub: 'Return workers' },
       { id: 'rally', icon: '⚑', title: 'Set Rally', sub: 'New unit spawn' },
     ];
 
@@ -550,7 +585,7 @@ export class CommandDeck {
       .map(
         (o) => `
         <button class="cs-slot ${this.activeOrderMode === o.id ? 'selected-mode' : ''}" data-ord="${o.id}">
-          <span style="font-size:18px">${o.icon}</span>
+          <span style="font-size:16px">${o.icon}</span>
           <span class="cs-slot-title">${o.title}</span>
           <span class="cs-slot-sub">${o.sub}</span>
         </button>
@@ -564,7 +599,6 @@ export class CommandDeck {
         <button class="overlay-close" data-close="1">DONE</button>
       </div>
       <div class="cs-grid">${html}</div>
-      <div class="section-label">Drag on battlefield to draw curved routes with 2.5s ETA ticks</div>
     `;
 
     this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
@@ -573,6 +607,12 @@ export class CommandDeck {
         const id = btn.dataset.ord!;
         if (id === 'rally') {
           this.callbacks.onStartRallyMode();
+          this.closeOverlay();
+          return;
+        }
+        if (id === 'mine') {
+          const n = this.sim.issueGatherOrderToSelected(0, null);
+          this.callbacks.onToast(n > 0 ? `${n} workers returning to minerals` : 'Select workers first');
           this.closeOverlay();
           return;
         }
@@ -585,6 +625,7 @@ export class CommandDeck {
         if (id === 'retreat') {
           const home = this.sim.state.map.playerStart;
           this.sim.issuePathOrderToSelected(0, 'retreat', [{ x: home.x, y: home.y - 170 }]);
+          this.sim.issueGatherOrderToSelected(0, null);
           this.callbacks.onToast('Retreating to South HQ');
           this.closeOverlay();
           return;
@@ -601,60 +642,68 @@ export class CommandDeck {
     const upgrades = this.sim.getFactionUpgrades(0);
     const p = this.sim.state.players[0];
 
-    const unitHtml = units
-      .map((u) => {
-        const chk = this.sim.canTrainUnit(0, u.id);
-        const queued = this.sim.state.buildings.reduce(
-          (sum, b) => (b.team === 0 ? sum + b.queue.filter((q) => q.unitDefId === u.id).length : sum),
-          0
-        );
-        const costTxt = u.costGas > 0 ? `◆${u.costMinerals} ⬢${u.costGas}` : `◆${u.costMinerals}`;
-        return `
-          <button class="cs-slot ${chk.ok ? '' : 'locked'}" data-u="${u.id}">
-            <span class="cs-slot-title">${u.shortName}${queued > 0 ? ` (${queued})` : ''}</span>
-            <span class="cs-slot-cost">${costTxt}</span>
-            <span class="cs-slot-sub">${chk.ok ? u.role : chk.reason ?? ''}</span>
-          </button>
-        `;
-      })
-      .join('');
-
-    const upHtml = upgrades
-      .map((up) => {
-        const chk = this.sim.canStartResearch(0, up.id);
-        const info = this.sim.getUpgradeCost(0, up.id);
-        const pips = '●'.repeat(info.level) + '○'.repeat(Math.max(0, up.maxLevel - info.level));
-        return `
-          <button class="cs-slot ${chk.ok ? '' : 'locked'}" data-up="${up.id}">
-            <span class="cs-slot-title">${up.shortName} ${pips}</span>
-            <span class="cs-slot-cost">${info.level >= up.maxLevel ? 'MAXED' : `◆${info.minerals} ⬢${info.gas}`}</span>
-            <span class="cs-slot-sub">${chk.ok ? up.name.split(' ')[0] : chk.reason ?? ''}</span>
-          </button>
-        `;
-      })
-      .join('');
+    const bodyHtml =
+      this.trainTab === 'units'
+        ? units
+            .map((u) => {
+              const chk = this.sim.canTrainUnit(0, u.id);
+              const queued = this.sim.state.buildings.reduce(
+                (sum, b) =>
+                  b.team === 0 ? sum + b.queue.filter((q) => q.unitDefId === u.id).length : sum,
+                0
+              );
+              const costTxt =
+                u.costGas > 0 ? `◆${u.costMinerals} ⬢${u.costGas}` : `◆${u.costMinerals}`;
+              return `
+                <button class="cs-slot ${chk.ok ? '' : 'locked'}" data-u="${u.id}">
+                  <span class="cs-slot-title">${u.shortName}${queued > 0 ? ` (${queued})` : ''}</span>
+                  <span class="cs-slot-cost">${costTxt}</span>
+                  <span class="cs-slot-sub">${chk.ok ? u.role : chk.reason ?? ''}</span>
+                </button>
+              `;
+            })
+            .join('')
+        : upgrades
+            .map((up) => {
+              const chk = this.sim.canStartResearch(0, up.id);
+              const info = this.sim.getUpgradeCost(0, up.id);
+              const pips = '●'.repeat(info.level) + '○'.repeat(Math.max(0, up.maxLevel - info.level));
+              return `
+                <button class="cs-slot ${chk.ok ? '' : 'locked'}" data-up="${up.id}">
+                  <span class="cs-slot-title">${up.shortName} ${pips}</span>
+                  <span class="cs-slot-cost">${info.level >= up.maxLevel ? 'MAXED' : `◆${info.minerals} ⬢${info.gas}`}</span>
+                  <span class="cs-slot-sub">${chk.ok ? up.name.split(' ')[0] : chk.reason ?? ''}</span>
+                </button>
+              `;
+            })
+            .join('');
 
     this.overlayCardEl.innerHTML = `
       <div class="overlay-header">
-        <span class="overlay-title">Train & Tech Tree</span>
+        <span class="overlay-title">${this.trainTab === 'units' ? 'Train Units' : 'Tech Tree'}</span>
         <button class="overlay-close" data-close="1">DONE</button>
       </div>
       <div class="radar-toolbar">
-        <button class="pill-btn ${p.autoAssignGroup === 0 ? 'active' : ''}" data-ag="0">NO GRP</button>
-        <button class="pill-btn ${p.autoAssignGroup === 1 ? 'active' : ''}" data-ag="1">AUTO G1</button>
-        <button class="pill-btn ${p.autoAssignGroup === 2 ? 'active' : ''}" data-ag="2">AUTO G2</button>
-        <button class="pill-btn ${p.autoAssignGroup === 3 ? 'active' : ''}" data-ag="3">AUTO G3</button>
+        <button class="pill-btn ${this.trainTab === 'units' ? 'active' : ''}" data-tt="units">UNITS</button>
+        <button class="pill-btn ${this.trainTab === 'tech' ? 'active' : ''}" data-tt="tech">TECH</button>
+        <button class="pill-btn ${p.autoAssignGroup === 1 ? 'active' : ''}" data-ag="1">G1</button>
+        <button class="pill-btn ${p.autoAssignGroup === 2 ? 'active' : ''}" data-ag="2">G2</button>
+        <button class="pill-btn ${p.autoAssignGroup === 3 ? 'active' : ''}" data-ag="3">G3</button>
       </div>
-      <div class="section-label">Production (Trains remotely while you fight!)</div>
-      <div class="cs-grid">${unitHtml}</div>
-      <div class="section-label">Tech Upgrades</div>
-      <div class="cs-grid">${upHtml}</div>
+      <div class="cs-grid">${bodyHtml}</div>
     `;
 
     this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
+    this.overlayCardEl.querySelectorAll<HTMLElement>('[data-tt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.trainTab = btn.dataset.tt as 'units' | 'tech';
+        this.renderTrainOverlay();
+      });
+    });
     this.overlayCardEl.querySelectorAll<HTMLElement>('[data-ag]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        p.autoAssignGroup = Number(btn.dataset.ag);
+        const g = Number(btn.dataset.ag);
+        p.autoAssignGroup = p.autoAssignGroup === g ? 0 : g;
         this.renderTrainOverlay();
       });
     });
@@ -662,6 +711,7 @@ export class CommandDeck {
       btn.addEventListener('click', () => {
         const id = btn.dataset.u!;
         if (this.sim.trainUnit(0, id)) {
+          this.callbacks.onTutorialEvent?.('train_unit');
           this.renderTrainOverlay();
         } else {
           const chk = this.sim.canTrainUnit(0, id);
@@ -855,6 +905,9 @@ export class CommandDeck {
         this.callbacks.onToast(
           `Selected ${n} ${uDef.name}${n > 1 ? 's' : ''} (${scope === 'screen' ? 'Screen' : 'Map'})`
         );
+        if (dragging && n < maxCount) {
+          this.callbacks.onTutorialEvent?.('partial_select');
+        }
         this.closeOverlay();
       };
 
