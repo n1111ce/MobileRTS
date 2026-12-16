@@ -521,6 +521,46 @@ export class GameSimulation {
     return count;
   }
 
+  clearSelection(team: TeamId): void {
+    for (const u of this.state.units) {
+      if (u.team === team) u.selected = false;
+    }
+  }
+
+  selectUnitsByDef(
+    team: TeamId,
+    defId: string,
+    count: number,
+    visibleRect?: { left: number; top: number; width: number; height: number },
+    focusPoint?: Vec2
+  ): number {
+    this.clearSelection(team);
+    const candidates = this.state.units.filter((u) => {
+      if (u.team !== team || u.defId !== defId || u.hp <= 0) return false;
+      if (visibleRect) {
+        if (
+          u.x < visibleRect.left ||
+          u.x > visibleRect.left + visibleRect.width ||
+          u.y < visibleRect.top ||
+          u.y > visibleRect.top + visibleRect.height
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (focusPoint) {
+      candidates.sort((a, b) => distSq(a, focusPoint) - distSq(b, focusPoint));
+    }
+
+    const n = Math.min(candidates.length, Math.max(1, Math.round(count)));
+    for (let i = 0; i < n; i++) {
+      candidates[i].selected = true;
+    }
+    return n;
+  }
+
   assignSelectedToGroup(team: TeamId, group: 1 | 2 | 3): number {
     let count = 0;
     for (const u of this.state.units) {

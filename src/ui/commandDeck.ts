@@ -1,9 +1,10 @@
 import { FACTIONS } from '../data/factions';
-import type { UnitRole } from '../data/types';
+import type { UnitDef } from '../data/types';
 import type { Camera } from '../render/camera';
+import { drawUnitGlyph } from '../render/unitGlyph';
 import type { GameSimulation } from '../sim/engine';
 import type { OrderType } from '../sim/state';
-import { computePathLength, type Vec2 } from '../sim/vec';
+import { clamp, computePathLength, type Vec2 } from '../sim/vec';
 
 export type ActiveOverlay = null | 'radar' | 'build' | 'orders' | 'train' | 'units';
 
@@ -26,12 +27,13 @@ interface OrbDragState {
 }
 
 /**
- * The 5-Orb Thumb Arc Command Deck:
- *   1. Far Left:      MAP / RADAR (Tap = 4x6 Overlapping Sector Grid, Drag = Analog Camera Pan)
- *   2. Bottom Left:   BUILD       (Tap = CS-style Build Grid, Drag = Quick-Flick Blueprint)
- *   3. Bottom Center: ORDERS      (Tap = Order Wheel, Drag = Instant Flick Order)
- *   4. Bottom Right:  TRAIN/TECH  (Tap = CS-style Buy & Tech Menu, Drag = Quick-Train Flick)
- *   5. Far Right:     UNITS       (Tap = Army Selection Matrix, Drag = Quick-Select Group)
+ * The 5-Orb Thumb Arc Tactical Command Deck:
+ *   1. Far Left:      RADAR  (Live sonar + mini-map; Tap = 5x7 Radar, Drag = Analog Pan)
+ *   2. Bottom Left:   BUILD  (Blueprint hex + build arc; Tap = Build Grid, Drag = Quick-Flick)
+ *   3. Bottom Center: ORDERS (4-way tactical dial; Tap = Order Grid, Drag = Instant Flick)
+ *   4. Bottom Right:  TRAIN  (Dual unit/tech gauge; Tap = Buy & Tech Menu, Drag = Quick-Train)
+ *   5. Far Right:     UNITS  (Live selected unit silhouettes; Tap = Split Map/Screen Selector,
+ *                             Drag Down = DESELECT ALL, Drag Up/Left/Right = Quick Groups)
  */
 export class CommandDeck {
   activeOverlay: ActiveOverlay = null;
@@ -39,7 +41,6 @@ export class CommandDeck {
   radarMode: 'camera' | 'command' = 'camera';
   assignGroupMode = false;
 
-  // Exposed analog joystick vector for Map/Radar orb panning
   joystickVec: Vec2 = { x: 0, y: 0 };
 
   private sim: GameSimulation;
@@ -58,15 +59,14 @@ export class CommandDeck {
   private supplyEl!: HTMLElement;
   private timeEl!: HTMLElement;
 
-  // Orb live-drawing canvases & dynamic texts
+  // Live tactical instrument canvases for all 5 orbs
   private radarOrbCanvas!: HTMLCanvasElement;
-  private trainOrbCanvas!: HTMLCanvasElement;
   private buildOrbCanvas!: HTMLCanvasElement;
-  private ordersOrbText!: HTMLElement;
-  private unitsOrbCount!: HTMLElement;
-  private unitsOrbSub!: HTMLElement;
+  private ordersOrbCanvas!: HTMLCanvasElement;
+  private trainOrbCanvas!: HTMLCanvasElement;
+  private unitsOrbCanvas!: HTMLCanvasElement;
+  private ordersOrbLabel!: HTMLElement;
 
-  // Expanded Radar canvas + cross-map path drawing
   private expandedRadarCanvas: HTMLCanvasElement | null = null;
   private radarDrawPath: Vec2[] | null = null;
 
@@ -95,7 +95,6 @@ export class CommandDeck {
   }
 
   private mountDom(): void {
-    // Top resource bar
     const topHud = document.createElement('div');
     topHud.className = 'hud-top';
     topHud.innerHTML = `
@@ -118,36 +117,32 @@ export class CommandDeck {
       this.callbacks.onOpenMenu();
     });
 
-    // Flick feedback badge
     this.flickEl = document.createElement('div');
     this.flickEl.className = 'flick-indicator';
     this.root.appendChild(this.flickEl);
 
-    // 5-Orb Dock
+    // 5 Tactical Instrument Orbs
     this.dockEl = document.createElement('div');
     this.dockEl.className = 'orb-dock';
     this.dockEl.innerHTML = `
       <div class="orb-btn orb-radar" data-orb="radar">
-        <canvas width="120" height="120"></canvas>
+        <canvas width="128" height="128"></canvas>
         <span class="orb-label">RADAR</span>
       </div>
       <div class="orb-btn orb-build" data-orb="build">
-        <canvas width="100" height="100"></canvas>
-        <span class="orb-center-text" style="font-size:17px">⚒</span>
+        <canvas width="110" height="110"></canvas>
         <span class="orb-label">BUILD</span>
       </div>
       <div class="orb-btn orb-orders" data-orb="orders">
-        <span class="orb-center-text" data-k="ord-ico" style="font-size:16px">⚔</span>
+        <canvas width="110" height="110"></canvas>
         <span class="orb-label" data-k="ord-lbl">ATK</span>
       </div>
       <div class="orb-btn orb-train" data-orb="train">
-        <canvas width="100" height="100"></canvas>
-        <span class="orb-center-text" style="font-size:16px">★</span>
+        <canvas width="110" height="110"></canvas>
         <span class="orb-label">TRAIN</span>
       </div>
       <div class="orb-btn orb-units" data-orb="units">
-        <span class="orb-center-text" data-k="unit-cnt">0</span>
-        <span class="orb-sub-text" data-k="unit-sub">SEL</span>
+        <canvas width="128" height="128"></canvas>
         <span class="orb-label">UNITS</span>
       </div>
     `;
@@ -155,12 +150,11 @@ export class CommandDeck {
 
     this.radarOrbCanvas = this.dockEl.querySelector('.orb-radar canvas')!;
     this.buildOrbCanvas = this.dockEl.querySelector('.orb-build canvas')!;
+    this.ordersOrbCanvas = this.dockEl.querySelector('.orb-orders canvas')!;
     this.trainOrbCanvas = this.dockEl.querySelector('.orb-train canvas')!;
-    this.ordersOrbText = this.dockEl.querySelector('[data-k="ord-ico"]')!;
-    this.unitsOrbCount = this.dockEl.querySelector('[data-k="unit-cnt"]')!;
-    this.unitsOrbSub = this.dockEl.querySelector('[data-k="unit-sub"]')!;
+    this.unitsOrbCanvas = this.dockEl.querySelector('.orb-units canvas')!;
+    this.ordersOrbLabel = this.dockEl.querySelector('[data-k="ord-lbl"]')!;
 
-    // Bind pointer events for Tap + Drag/Joystick on all 5 orbs
     this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {
       const orb = el.dataset.orb as OrbDragState['orb'];
       el.addEventListener('pointerdown', (e) => this.onOrbPointerDown(e, orb, el));
@@ -169,7 +163,6 @@ export class CommandDeck {
       el.addEventListener('pointercancel', (e) => this.onOrbPointerUp(e, el));
     });
 
-    // Expanded Overlay Backdrop
     this.backdropEl = document.createElement('div');
     this.backdropEl.className = 'overlay-backdrop';
     this.backdropEl.addEventListener('pointerdown', (e) => {
@@ -221,7 +214,7 @@ export class CommandDeck {
         const maxR = 46;
         const mag = Math.min(1, d / maxR);
         this.joystickVec = { x: (dx / (d || 1)) * mag, y: (dy / (d || 1)) * mag };
-        this.showFlickLabel(e.clientX, e.clientY, 'PAN');
+        this.showFlickLabel(e.clientX, e.clientY, 'PAN CAMERA');
       }
       return;
     }
@@ -244,7 +237,6 @@ export class CommandDeck {
     this.joystickVec = { x: 0, y: 0 };
 
     if (!ds.dragged) {
-      // TAP -> Toggle Expanded Overlay!
       if (this.activeOverlay === ds.orb) {
         this.closeOverlay();
       } else {
@@ -253,7 +245,6 @@ export class CommandDeck {
       return;
     }
 
-    // DRAG RELEASE -> Execute CS-style quick-flick action!
     if (ds.orb !== 'radar') {
       const dir = this.getFlickDirection(ds.currX - ds.startX, ds.currY - ds.startY);
       this.executeFlickAction(ds.orb, dir);
@@ -281,13 +272,13 @@ export class CommandDeck {
         : '↩ RETREAT BASE';
     }
     if (orb === 'units') {
-      return dir === 'up'
+      return dir === 'down'
+        ? '✕ CLEAR SELECTION'
+        : dir === 'up'
         ? 'SELECT ALL ARMY'
         : dir === 'left'
         ? 'SELECT G1'
-        : dir === 'right'
-        ? 'SELECT G2'
-        : 'SELECT G3';
+        : 'SELECT G2';
     }
     if (orb === 'build') {
       return dir === 'up'
@@ -298,7 +289,6 @@ export class CommandDeck {
         ? 'BUILD EXTRACTOR'
         : 'BUILD TURRET';
     }
-    // train
     const units = this.sim.getFactionUnits(0);
     if (dir === 'left') return `TRAIN ${units[0]?.shortName ?? 'WORKER'}`;
     if (dir === 'up') return `TRAIN ${units[1]?.shortName ?? 'CORE'}`;
@@ -327,7 +317,12 @@ export class CommandDeck {
     }
 
     if (orb === 'units') {
-      const filter = dir === 'up' ? 'combat' : dir === 'left' ? 'g1' : dir === 'right' ? 'g2' : 'g3';
+      if (dir === 'down') {
+        this.sim.clearSelection(0);
+        this.callbacks.onToast('Selection cleared');
+        return;
+      }
+      const filter = dir === 'up' ? 'combat' : dir === 'left' ? 'g1' : 'g2';
       const n = this.sim.selectByFilter(0, filter);
       this.callbacks.onToast(`Selected ${n} units (${filter.toUpperCase()})`);
       return;
@@ -338,12 +333,11 @@ export class CommandDeck {
       const bDef = this.sim.getFactionBuildings(0).find((b) => b.role === roleMap[dir]);
       if (bDef) {
         this.callbacks.onStartPlaceBuilding(bDef.id);
-        this.callbacks.onToast(`Tap map to build ${bDef.name}`);
+        this.callbacks.onToast(`Tap map or hit AUTO-BUILD (${bDef.name})`);
       }
       return;
     }
 
-    // Train quick-flick
     const units = this.sim.getFactionUnits(0);
     const idx = dir === 'left' ? 0 : dir === 'up' ? 1 : dir === 'right' ? 2 : 4;
     const uDef = units[idx] ?? units[1];
@@ -366,20 +360,10 @@ export class CommandDeck {
 
   setOrderMode(mode: OrderType): void {
     this.activeOrderMode = mode;
-    const lbl = this.dockEl.querySelector('[data-k="ord-lbl"]')!;
-    if (mode === 'attack_move') {
-      this.ordersOrbText.textContent = '⚔';
-      lbl.textContent = 'ATK';
-    } else if (mode === 'move') {
-      this.ordersOrbText.textContent = '➜';
-      lbl.textContent = 'FLANK';
-    } else if (mode === 'hold') {
-      this.ordersOrbText.textContent = '🛡';
-      lbl.textContent = 'HOLD';
-    } else {
-      this.ordersOrbText.textContent = '↩';
-      lbl.textContent = 'RET';
-    }
+    if (mode === 'attack_move') this.ordersOrbLabel.textContent = 'ATK';
+    else if (mode === 'move') this.ordersOrbLabel.textContent = 'FLANK';
+    else if (mode === 'hold') this.ordersOrbLabel.textContent = 'HOLD';
+    else this.ordersOrbLabel.textContent = 'RET';
     this.callbacks.onOrderModeChanged(mode);
   }
 
@@ -394,6 +378,7 @@ export class CommandDeck {
     this.activeOverlay = null;
     this.expandedRadarCanvas = null;
     this.radarDrawPath = null;
+    this.flickEl.classList.remove('visible');
     this.dockEl.classList.remove('dimmed');
     this.backdropEl.classList.remove('open');
   }
@@ -402,17 +387,11 @@ export class CommandDeck {
     if (!this.activeOverlay) return;
     this.lastOverlayRenderTime = performance.now();
 
-    if (this.activeOverlay === 'radar') {
-      this.renderRadarOverlay();
-    } else if (this.activeOverlay === 'build') {
-      this.renderBuildOverlay();
-    } else if (this.activeOverlay === 'orders') {
-      this.renderOrdersOverlay();
-    } else if (this.activeOverlay === 'train') {
-      this.renderTrainOverlay();
-    } else if (this.activeOverlay === 'units') {
-      this.renderUnitsOverlay();
-    }
+    if (this.activeOverlay === 'radar') this.renderRadarOverlay();
+    else if (this.activeOverlay === 'build') this.renderBuildOverlay();
+    else if (this.activeOverlay === 'orders') this.renderOrdersOverlay();
+    else if (this.activeOverlay === 'train') this.renderTrainOverlay();
+    else if (this.activeOverlay === 'units') this.renderUnitsOverlay();
   }
 
   private renderRadarOverlay(): void {
@@ -442,7 +421,7 @@ export class CommandDeck {
       });
     });
     this.overlayCardEl.querySelector('[data-snap="base"]')!.addEventListener('click', () => {
-      this.camera.jumpToWorld(this.sim.state.map.playerStart.x, this.sim.state.map.playerStart.y - 100);
+      this.camera.jumpToWorld(this.sim.state.map.playerStart.x, this.sim.state.map.playerStart.y);
       this.closeOverlay();
     });
     this.overlayCardEl.querySelector('[data-snap="front"]')!.addEventListener('click', () => {
@@ -511,7 +490,6 @@ export class CommandDeck {
 
     canvas.addEventListener('pointerup', finishRadarStroke);
     canvas.addEventListener('pointercancel', finishRadarStroke);
-
     this.drawExpandedRadar();
   }
 
@@ -541,7 +519,7 @@ export class CommandDeck {
         <button class="overlay-close" data-close="1">DONE</button>
       </div>
       <div class="cs-grid">${slotsHtml}</div>
-      <div class="section-label">Tip: Select a structure, then tap map or hit Auto-Build</div>
+      <div class="section-label">Pick a structure, then tap map or hit thumb-zone AUTO-BUILD</div>
     `;
 
     this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
@@ -586,7 +564,7 @@ export class CommandDeck {
         <button class="overlay-close" data-close="1">DONE</button>
       </div>
       <div class="cs-grid">${html}</div>
-      <div class="section-label">Drag on battlefield to draw a flanking course with live ETA!</div>
+      <div class="section-label">Drag on battlefield to draw curved routes with 2.5s ETA ticks</div>
     `;
 
     this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
@@ -705,98 +683,188 @@ export class CommandDeck {
     });
   }
 
+  /**
+   * SPLIT UNIT SELECTION MATRIX:
+   * - LEFT Column:  All units across the WHOLE MAP
+   * - RIGHT Column: Units visible ON SCREEN RIGHT NOW
+   * - Every tile draws the unit's actual sci-fi silhouette on Canvas.
+   * - Tap = Select ALL of that unit type.
+   * - Drag Up/Down = Choose exact count (down to 1, up to MAX)!
+   */
   private renderUnitsOverlay(): void {
+    const faction = FACTIONS[this.sim.state.players[0].faction];
+    const unitDefs = faction.units;
     const myUnits = this.sim.state.units.filter((u) => u.team === 0);
-    const countOf = (fn: (u: (typeof myUnits)[number]) => boolean) => myUnits.filter(fn).length;
+    const view = this.camera.getVisibleWorldRect();
 
-    const roles: { role: UnitRole; label: string }[] = [
-      { role: 'frontline', label: 'Frontline' },
-      { role: 'ranged', label: 'Ranged' },
-      { role: 'raider', label: 'Raiders' },
-      { role: 'siege', label: 'Siege/AoE' },
-      { role: 'support', label: 'Support' },
-      { role: 'worker', label: 'Workers' },
-    ];
+    const isOnScreen = (u: (typeof myUnits)[number]) =>
+      u.x >= view.left &&
+      u.x <= view.left + view.width &&
+      u.y >= view.top &&
+      u.y <= view.top + view.height;
 
-    const roleHtml = roles
-      .map((r) => {
-        const cnt = countOf((u) => u.role === r.role);
-        return `
-          <button class="cs-slot ${cnt === 0 ? 'locked' : ''}" data-sel="${r.role}">
-            <span class="cs-slot-title">${cnt}</span>
-            <span class="cs-slot-sub">${r.label}</span>
-          </button>
-        `;
-      })
-      .join('');
+    const countMap = (defId: string) => myUnits.filter((u) => u.defId === defId).length;
+    const countScreen = (defId: string) =>
+      myUnits.filter((u) => u.defId === defId && isOnScreen(u)).length;
+
+    const buildTile = (u: UnitDef, count: number, scope: 'map' | 'screen') => `
+      <div class="unit-tile ${count === 0 ? 'empty' : ''}" data-ut="${u.id}" data-scope="${scope}" data-max="${count}">
+        <div class="unit-tile-fill"></div>
+        <canvas width="56" height="56" data-shape="${u.shape}"></canvas>
+        <div class="unit-tile-info">
+          <span class="unit-tile-name">${u.shortName}</span>
+          <span class="unit-tile-cnt" data-cnt-lbl="1">×${count}</span>
+        </div>
+      </div>
+    `;
+
+    const leftTiles = unitDefs.map((u) => buildTile(u, countMap(u.id), 'map')).join('');
+    const rightTiles = unitDefs.map((u) => buildTile(u, countScreen(u.id), 'screen')).join('');
 
     this.overlayCardEl.innerHTML = `
       <div class="overlay-header">
-        <span class="overlay-title">Army Selection</span>
+        <span class="overlay-title">Unit Roster</span>
         <button class="overlay-close" data-close="1">DONE</button>
       </div>
       <div class="radar-toolbar">
-        <button class="pill-btn ${!this.assignGroupMode ? 'active' : ''}" data-am="0">SELECT MODE</button>
-        <button class="pill-btn ${this.assignGroupMode ? 'active' : ''}" data-am="1">ASSIGN TO G#</button>
+        <button class="pill-btn" data-sel="combat">ALL</button>
+        <button class="pill-btn" data-grp="1">G1</button>
+        <button class="pill-btn" data-grp="2">G2</button>
+        <button class="pill-btn" data-grp="3">G3</button>
+        <button class="pill-btn ${this.assignGroupMode ? 'active' : ''}" data-am="1">SET G#</button>
+        <button class="pill-btn danger" data-clr="1">CLR</button>
       </div>
-      <div class="cs-grid-2" style="margin-bottom:8px">
-        <button class="cs-slot" data-sel="combat">
-          <span class="cs-slot-title">ALL ARMY (${countOf((u) => u.role !== 'worker')})</span>
-          <span class="cs-slot-sub">All combat units</span>
-        </button>
-        <button class="cs-slot" data-grp="1">
-          <span class="cs-slot-title">GROUP 1 (${countOf((u) => u.controlGroup === 1)})</span>
-          <span class="cs-slot-sub">${this.assignGroupMode ? 'Tap to save G1' : 'Tap to select'}</span>
-        </button>
-        <button class="cs-slot" data-grp="2">
-          <span class="cs-slot-title">GROUP 2 (${countOf((u) => u.controlGroup === 2)})</span>
-          <span class="cs-slot-sub">${this.assignGroupMode ? 'Tap to save G2' : 'Tap to select'}</span>
-        </button>
-        <button class="cs-slot" data-grp="3">
-          <span class="cs-slot-title">GROUP 3 (${countOf((u) => u.controlGroup === 3)})</span>
-          <span class="cs-slot-sub">${this.assignGroupMode ? 'Tap to save G3' : 'Tap to select'}</span>
-        </button>
+      <div class="unit-split-cols">
+        <div class="unit-col">
+          <div class="unit-col-hdr map-hdr">WHOLE MAP</div>
+          ${leftTiles}
+        </div>
+        <div class="unit-col">
+          <div class="unit-col-hdr scr-hdr">ON SCREEN</div>
+          ${rightTiles}
+        </div>
       </div>
-      <div class="section-label">Select By Specialized Role</div>
-      <div class="cs-grid">${roleHtml}</div>
+      <div class="section-label">Tap unit = ALL • Drag ↓ for 1 unit, ↑ for MAX</div>
     `;
 
-    this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
-    this.overlayCardEl.querySelectorAll<HTMLElement>('[data-am]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.assignGroupMode = btn.dataset.am === '1';
-        this.renderUnitsOverlay();
-      });
+    // Render crisp sci-fi silhouettes onto every unit tile canvas
+    this.overlayCardEl.querySelectorAll<HTMLCanvasElement>('canvas[data-shape]').forEach((cv) => {
+      const c = cv.getContext('2d');
+      if (!c) return;
+      drawUnitGlyph(
+        c,
+        cv.dataset.shape as UnitDef['shape'],
+        28,
+        28,
+        15,
+        faction.primaryColor,
+        faction.secondaryColor
+      );
     });
 
+    this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
+    this.overlayCardEl.querySelector('[data-clr]')!.addEventListener('click', () => {
+      this.sim.clearSelection(0);
+      this.callbacks.onToast('Selection cleared');
+      this.closeOverlay();
+    });
+    this.overlayCardEl.querySelector('[data-am]')!.addEventListener('click', () => {
+      this.assignGroupMode = !this.assignGroupMode;
+      this.renderUnitsOverlay();
+    });
+    this.overlayCardEl.querySelector('[data-sel="combat"]')!.addEventListener('click', () => {
+      const n = this.sim.selectByFilter(0, 'combat');
+      this.callbacks.onToast(`Selected ${n} combat units`);
+      this.closeOverlay();
+    });
     this.overlayCardEl.querySelectorAll<HTMLElement>('[data-grp]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const g = Number(btn.dataset.grp) as 1 | 2 | 3;
         if (this.assignGroupMode) {
           const n = this.sim.assignSelectedToGroup(0, g);
           this.assignGroupMode = false;
-          this.callbacks.onToast(`Assigned ${n} units to Group ${g}`);
+          this.callbacks.onToast(`Saved ${n} units to G${g}`);
           this.renderUnitsOverlay();
         } else {
           const n = this.sim.selectByFilter(0, `g${g}` as 'g1' | 'g2' | 'g3');
-          this.callbacks.onToast(`Selected Group ${g} (${n})`);
+          this.callbacks.onToast(`Selected G${g} (${n})`);
           this.closeOverlay();
         }
       });
     });
 
-    this.overlayCardEl.querySelectorAll<HTMLElement>('[data-sel]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const filter = btn.dataset.sel as 'combat' | UnitRole;
-        const n = this.sim.selectByFilter(0, filter);
-        this.callbacks.onToast(`Selected ${n} ${filter}`);
-        this.closeOverlay();
+    // Bind Tap (select all) + Vertical Drag Up/Down (choose 1..MAX quantity) on every unit tile!
+    this.overlayCardEl.querySelectorAll<HTMLElement>('.unit-tile').forEach((tile) => {
+      const maxCount = Number(tile.dataset.max);
+      if (maxCount <= 0) return;
+
+      const defId = tile.dataset.ut!;
+      const scope = tile.dataset.scope as 'map' | 'screen';
+      const fillEl = tile.querySelector<HTMLElement>('.unit-tile-fill')!;
+      const cntLbl = tile.querySelector<HTMLElement>('[data-cnt-lbl]')!;
+      const uDef = this.sim.getUnitDef(defId);
+
+      let activePtr: number | null = null;
+      let startY = 0;
+      let dragging = false;
+      let chosenCount = maxCount;
+
+      tile.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        tile.setPointerCapture(e.pointerId);
+        activePtr = e.pointerId;
+        startY = e.clientY;
+        dragging = false;
+        chosenCount = maxCount;
+        tile.classList.add('dragging');
       });
+
+      tile.addEventListener('pointermove', (e) => {
+        if (activePtr !== e.pointerId) return;
+        e.stopPropagation();
+        const dy = e.clientY - startY;
+        if (Math.abs(dy) > 10) {
+          dragging = true;
+        }
+        if (!dragging) return;
+
+        // Dragging down (dy > 0) scales smoothly down to 1; dragging up (dy <= 0) scales up to maxCount!
+        // 110px downward travel reaches 1 unit cleanly on any phone screen.
+        const maxDragPx = 110;
+        const ratio = clamp(1 - dy / maxDragPx, 0, 1);
+        chosenCount = maxCount === 1 ? 1 : Math.round(1 + ratio * (maxCount - 1));
+
+        fillEl.style.height = `${Math.round((chosenCount / maxCount) * 100)}%`;
+        cntLbl.textContent = `${chosenCount}/${maxCount}`;
+        this.showFlickLabel(e.clientX, e.clientY, `${chosenCount} / ${maxCount} ${uDef.shortName}`);
+      });
+
+      const finishTile = (e: PointerEvent) => {
+        if (activePtr !== e.pointerId) return;
+        e.stopPropagation();
+        activePtr = null;
+        tile.classList.remove('dragging');
+        this.flickEl.classList.remove('visible');
+
+        const countToSelect = dragging ? chosenCount : maxCount;
+        const rect = scope === 'screen' ? this.camera.getVisibleWorldRect() : undefined;
+        const n = this.sim.selectUnitsByDef(0, defId, countToSelect, rect, {
+          x: this.camera.x,
+          y: this.camera.y,
+        });
+        this.callbacks.onToast(
+          `Selected ${n} ${uDef.name}${n > 1 ? 's' : ''} (${scope === 'screen' ? 'Screen' : 'Map'})`
+        );
+        this.closeOverlay();
+      };
+
+      tile.addEventListener('pointerup', finishTile);
+      tile.addEventListener('pointercancel', finishTile);
     });
   }
 
   /**
-   * Called each render frame to keep HUD numbers and live orb mini-drawings fresh.
+   * Called each render frame to keep HUD readouts and all 5 live orb instruments updated.
    */
   updateVisuals(): void {
     const p = this.sim.state.players[0];
@@ -809,14 +877,11 @@ export class CommandDeck {
     const ss = String(totalSec % 60).padStart(2, '0');
     this.timeEl.textContent = `${mm}:${ss}`;
 
-    const selected = this.sim.getSelectedUnits(0);
-    const totalArmy = this.sim.state.units.filter((u) => u.team === 0 && u.role !== 'worker').length;
-    this.unitsOrbCount.textContent = String(selected.length);
-    this.unitsOrbSub.textContent = `OF ${totalArmy}`;
-
     this.drawMiniRadarOrb();
-    this.drawProgressOrb(this.trainOrbCanvas, '#34d399', this.getActiveProductionRatio());
-    this.drawProgressOrb(this.buildOrbCanvas, '#fbbf24', this.getActiveBuildRatio());
+    this.drawBuildOrb();
+    this.drawOrdersOrb();
+    this.drawTrainOrb();
+    this.drawUnitsOrb();
 
     if (this.activeOverlay === 'radar' && this.expandedRadarCanvas) {
       this.drawExpandedRadar();
@@ -828,37 +893,256 @@ export class CommandDeck {
     }
   }
 
-  private getActiveProductionRatio(): number {
-    for (const b of this.sim.state.buildings) {
-      if (b.team === 0 && b.queue.length > 0) {
-        const q = b.queue[0];
-        return 1 - q.remaining / Math.max(0.1, q.totalTime);
-      }
-    }
-    return 0;
-  }
+  private drawBuildOrb(): void {
+    const cv = this.buildOrbCanvas;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const w = cv.width;
+    const h = cv.height;
+    const cx = w / 2;
+    const cy = h / 2 - 5;
+    ctx.clearRect(0, 0, w, h);
 
-  private getActiveBuildRatio(): number {
+    // Subtle blueprint hex ring
+    ctx.strokeStyle = 'rgba(212, 162, 76, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+      const x = cx + Math.cos(a) * 26;
+      const y = cy + Math.sin(a) * 26;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // Stylized Citadel / Wrench-Base Blueprint Icon
+    ctx.fillStyle = '#d4a24c';
+    ctx.fillRect(cx - 12, cy - 8, 24, 16);
+    ctx.fillStyle = '#0e1116';
+    ctx.fillRect(cx - 6, cy - 4, 12, 8);
+    ctx.strokeStyle = '#f3e6cc';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 16, cy + 12);
+    ctx.lineTo(cx + 16, cy + 12);
+    ctx.stroke();
+
+    // Active construction progress arc
+    let ratio = 0;
     for (const b of this.sim.state.buildings) {
       if (b.team === 0 && b.buildProgress < 1) {
-        return b.buildProgress;
+        ratio = b.buildProgress;
+        break;
       }
     }
-    return 0;
+    if (ratio > 0.01) {
+      ctx.strokeStyle = '#d4a24c';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, w / 2 - 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+      ctx.stroke();
+    }
   }
 
-  private drawProgressOrb(canvas: HTMLCanvasElement, color: string, ratio: number): void {
-    const ctx = canvas.getContext('2d');
+  private drawOrdersOrb(): void {
+    const cv = this.ordersOrbCanvas;
+    const ctx = cv.getContext('2d');
     if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
+    const w = cv.width;
+    const h = cv.height;
+    const cx = w / 2;
+    const cy = h / 2 - 5;
     ctx.clearRect(0, 0, w, h);
-    if (ratio <= 0.01) return;
+
+    // 4-way flick compass notches (subtle muscle-memory cues)
+    ctx.strokeStyle = 'rgba(224, 82, 82, 0.35)';
+    ctx.lineWidth = 2;
+    for (const [dx, dy] of [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * 22, cy + dy * 22);
+      ctx.lineTo(cx + dx * 30, cy + dy * 30);
+      ctx.stroke();
+    }
+
+    const mode = this.activeOrderMode;
+    const color =
+      mode === 'attack_move' ? '#e05252' : mode === 'move' ? '#4fd18b' : '#d4a24c';
+
     ctx.strokeStyle = color;
-    ctx.lineWidth = 6;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2.6;
+
+    if (mode === 'attack_move') {
+      // Tactical Crosshair
+      ctx.beginPath();
+      ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 18, cy);
+      ctx.lineTo(cx - 8, cy);
+      ctx.moveTo(cx + 8, cy);
+      ctx.lineTo(cx + 18, cy);
+      ctx.moveTo(cx, cy - 18);
+      ctx.lineTo(cx, cy - 8);
+      ctx.moveTo(cx, cy + 8);
+      ctx.lineTo(cx, cy + 18);
+      ctx.stroke();
+    } else if (mode === 'move') {
+      // Flanking Chevron Arrow
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 14);
+      ctx.lineTo(cx + 12, cy + 8);
+      ctx.lineTo(cx, cy + 2);
+      ctx.lineTo(cx - 12, cy + 8);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Hold Shield
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 14);
+      ctx.lineTo(cx + 12, cy - 8);
+      ctx.lineTo(cx + 10, cy + 6);
+      ctx.lineTo(cx, cy + 14);
+      ctx.lineTo(cx - 10, cy + 6);
+      ctx.lineTo(cx - 12, cy - 8);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  private drawTrainOrb(): void {
+    const cv = this.trainOrbCanvas;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const w = cv.width;
+    const h = cv.height;
+    const cx = w / 2;
+    const cy = h / 2 - 5;
+    ctx.clearRect(0, 0, w, h);
+
+    let unitRatio = 0;
+    let totalQueued = 0;
+    let techRatio = 0;
+    for (const b of this.sim.state.buildings) {
+      if (b.team !== 0) continue;
+      totalQueued += b.queue.length;
+      if (unitRatio === 0 && b.queue.length > 0) {
+        const q = b.queue[0];
+        unitRatio = 1 - q.remaining / Math.max(0.1, q.totalTime);
+      }
+      if (techRatio === 0 && b.researchQueue.length > 0) {
+        const rq = b.researchQueue[0];
+        techRatio = 1 - rq.remaining / Math.max(0.1, rq.totalTime);
+      }
+    }
+
+    // Inner track ring
+    ctx.strokeStyle = 'rgba(79, 209, 139, 0.2)';
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(w / 2, h / 2, w / 2 - 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+    ctx.arc(w / 2, h / 2, w / 2 - 6, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Outer emerald unit training arc
+    if (unitRatio > 0.01) {
+      ctx.strokeStyle = '#4fd18b';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, w / 2 - 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * unitRatio);
+      ctx.stroke();
+    }
+
+    // Inner amber tech research arc
+    if (techRatio > 0.01) {
+      ctx.strokeStyle = '#d4a24c';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, w / 2 - 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * techRatio);
+      ctx.stroke();
+    }
+
+    // Center queue count or chevron star
+    ctx.fillStyle = totalQueued > 0 ? '#4fd18b' : '#e6edf3';
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(totalQueued > 0 ? `+${totalQueued}` : '▲', cx, cy);
+  }
+
+  /**
+   * Draws the currently selected unit silhouettes live inside the UNITS orb!
+   */
+  private drawUnitsOrb(): void {
+    const cv = this.unitsOrbCanvas;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const w = cv.width;
+    const h = cv.height;
+    const cx = w / 2;
+    ctx.clearRect(0, 0, w, h);
+
+    const faction = FACTIONS[this.sim.state.players[0].faction];
+    const selected = this.sim.getSelectedUnits(0);
+
+    // Count unique selected unit types
+    const counts = new Map<string, number>();
+    for (const u of selected) {
+      counts.set(u.defId, (counts.get(u.defId) ?? 0) + 1);
+    }
+    const types = Array.from(counts.keys()).slice(0, 3);
+
+    if (types.length > 0) {
+      // Draw mini silhouettes of selected unit types in upper half of orb
+      const spacing = types.length === 1 ? 0 : types.length === 2 ? 26 : 24;
+      const startX = cx - ((types.length - 1) * spacing) / 2;
+      for (let i = 0; i < types.length; i++) {
+        const def = this.sim.getUnitDef(types[i]);
+        drawUnitGlyph(
+          ctx,
+          def.shape,
+          startX + i * spacing,
+          38,
+          types.length === 1 ? 13 : 10,
+          faction.primaryColor,
+          faction.secondaryColor
+        );
+      }
+
+      // Bold count below silhouettes
+      ctx.fillStyle = '#4fd18b';
+      ctx.font = '900 20px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(selected.length), cx, 74);
+    } else {
+      // No units selected state
+      ctx.strokeStyle = 'rgba(88, 166, 255, 0.32)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(cx, 50, 22, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#8b949e';
+      ctx.font = '800 18px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('0', cx, 50);
+    }
+
+    // Subtle down-arrow cue reminding player: swipe down = clear selection
+    ctx.fillStyle = 'rgba(224, 82, 82, 0.72)';
+    ctx.font = '700 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('↓CLR', cx, 93);
   }
 
   private drawMiniRadarOrb(): void {
@@ -873,36 +1157,48 @@ export class CommandDeck {
     const sx = w / map.width;
     const sy = h / map.height;
 
-    // Subtle obstacles
-    ctx.fillStyle = 'rgba(100, 116, 139, 0.35)';
+    // Rotating subtle radar sonar sweep
+    const sweep = (this.sim.state.elapsedTime * 1.1) % (Math.PI * 2);
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate(sweep);
+    const grad = ctx.createLinearGradient(0, 0, 56, 0);
+    grad.addColorStop(0, 'rgba(212, 162, 76, 0.24)');
+    grad.addColorStop(1, 'rgba(212, 162, 76, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 62, 0, 0.65);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
     for (const o of map.obstacles) {
       ctx.fillRect(o.x * sx, o.y * sy, o.w * sx, o.h * sy);
     }
 
-    // Units & buildings dots
     const pColor = FACTIONS[this.sim.state.players[0].faction].glowColor;
     for (const b of this.sim.state.buildings) {
-      ctx.fillStyle = b.team === 0 ? pColor : '#facc15';
+      ctx.fillStyle = b.team === 0 ? pColor : '#e05252';
       ctx.fillRect(b.x * sx - 3, b.y * sy - 3, 6, 6);
     }
     for (const u of this.sim.state.units) {
-      ctx.fillStyle = u.team === 0 ? '#60a5fa' : '#f43f5e';
+      ctx.fillStyle = u.team === 0 ? (u.selected ? '#4fd18b' : '#58a6ff') : '#f59e0b';
       ctx.fillRect(u.x * sx - 1.5, u.y * sy - 1.5, 3, 3);
     }
 
-    // Current camera box
     const view = this.camera.getVisibleWorldRect();
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 2;
     ctx.strokeRect(view.left * sx, view.top * sy, view.width * sx, view.height * sy);
 
-    // Joystick nub if dragging
     if (this.joystickVec.x !== 0 || this.joystickVec.y !== 0) {
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.fillStyle = 'rgba(212, 162, 76, 0.72)';
       ctx.beginPath();
       ctx.arc(
-        w / 2 + this.joystickVec.x * 26,
-        h / 2 + this.joystickVec.y * 26,
+        w / 2 + this.joystickVec.x * 28,
+        h / 2 + this.joystickVec.y * 28,
         14,
         0,
         Math.PI * 2
@@ -926,20 +1222,17 @@ export class CommandDeck {
     ctx.fillStyle = '#0d1015';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle highlight on the odd center column (Column C) for instant spatial orientation
     const centerCol = Math.floor(map.sectorCols / 2);
     const colW = w / map.sectorCols;
     const rowH = h / map.sectorRows;
     ctx.fillStyle = 'rgba(212, 162, 76, 0.05)';
     ctx.fillRect(centerCol * colW, 0, colW, h);
 
-    // Obstacles
     ctx.fillStyle = '#262c35';
     for (const o of map.obstacles) {
       ctx.fillRect(o.x * sx, o.y * sy, o.w * sx, o.h * sy);
     }
 
-    // Resources
     for (const r of this.sim.state.resources) {
       if (r.amount <= 0) continue;
       ctx.fillStyle = r.kind === 'gas' ? '#4fd18b' : r.rich ? '#e09f3e' : '#58a6ff';
@@ -948,7 +1241,6 @@ export class CommandDeck {
       ctx.fill();
     }
 
-    // 5x7 Odd-Column Overlapping Sector Grid Lines
     ctx.strokeStyle = 'rgba(212, 162, 76, 0.45)';
     ctx.lineWidth = 1.2;
     for (let c = 1; c < map.sectorCols; c++) {
@@ -966,7 +1258,6 @@ export class CommandDeck {
       ctx.stroke();
     }
 
-    // Sector labels (A1..E7)
     const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
     ctx.fillStyle = 'rgba(212, 162, 76, 0.45)';
     ctx.font = 'bold 9px monospace';
@@ -978,7 +1269,6 @@ export class CommandDeck {
       }
     }
 
-    // Buildings
     for (const b of this.sim.state.buildings) {
       ctx.fillStyle = b.team === 0 ? '#58a6ff' : '#e05252';
       ctx.beginPath();
@@ -986,7 +1276,6 @@ export class CommandDeck {
       ctx.fill();
     }
 
-    // Units
     for (const u of this.sim.state.units) {
       ctx.fillStyle = u.team === 0 ? (u.selected ? '#4fd18b' : '#7bb8f5') : '#f59e0b';
       ctx.beginPath();
@@ -994,13 +1283,11 @@ export class CommandDeck {
       ctx.fill();
     }
 
-    // Current overlapping camera viewport
     const view = this.camera.getVisibleWorldRect();
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 2;
     ctx.strokeRect(view.left * sx, view.top * sy, view.width * sx, view.height * sy);
 
-    // Cross-map flanking path preview on radar
     if (this.radarDrawPath && this.radarDrawPath.length > 1) {
       ctx.strokeStyle = '#4fd18b';
       ctx.lineWidth = 3;

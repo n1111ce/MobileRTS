@@ -623,3 +623,133 @@
   line-height: 1.4;
   margin-top: 2px;
 }
+
+/* Split Left (Whole Map) / Right (On Screen) Unit Selection Menu */
+.unit-split-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.unit-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(11, 14, 18, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 6px;
+  padding: 6px;
+}
+
+.unit-col-hdr {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(212, 162, 76, 0.25);
+}
+
+.unit-col-hdr.map-hdr { color: var(--accent-cobalt); }
+.unit-col-hdr.scr-hdr { color: var(--accent-emerald); }
+
+.unit-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--bg-slot);
+  border: 1.5px solid var(--border-steel);
+  color: var(--text-main);
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: none;
+  min-height: 46px;
+}
+
+.unit-tile.empty {
+  opacity: 0.34;
+  border-style: dashed;
+}
+
+.unit-tile.dragging {
+  border-color: var(--accent-amber);
+  box-shadow: 0 0 12px rgba(212, 162, 76, 0.35);
+}
+
+.unit-tile-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0%;
+  background: rgba(212, 162, 76, 0.25);
+  pointer-events: none;
+  transition: height 0.04s linear;
+}
+
+.unit-tile canvas {
+  position: relative;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.unit-tile-info {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+  pointer-events: none;
+}
+
+.unit-tile-name {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.unit-tile-cnt {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-amber);
+}
+
+/* OTA Auto-Update Bar in Launch Menu */
+.ota-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(17, 21, 27, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ota-bar button {
+  background: #21262d;
+  border: 1px solid rgba(212, 162, 76, 0.45);
+  color: var(--accent-amber);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+

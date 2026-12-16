@@ -1,14 +1,15 @@
 {
   "name": "mobile-rts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
+    "ota:build": "npm run build && node scripts/build-ota.mjs",
     "preview": "vite preview --host",
     "cap:sync": "npx cap sync android",
-    "apk:debug": "npm run build && npx cap sync android && cd android && ./gradlew assembleDebug"
+    "apk:debug": "npm run build && npx cap sync android && cd android && ./gradlew assembleDebug --init-script gradle-mirror.init.gradle"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.0",

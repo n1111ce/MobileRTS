@@ -1,6 +1,8 @@
 import { FACTION_LIST, FACTIONS } from './data/factions';
 import { DEFAULT_MAP } from './data/maps';
 import type { FactionId } from './data/types';
+import { APP_VERSION } from './ota/manifest';
+import { checkAndApplyOtaUpdate, confirmOtaBoot, type OtaStatusInfo } from './ota/updater';
 import { Camera } from './render/camera';
 import { GameRenderer } from './render/renderer';
 import { AiCommander } from './sim/ai';
@@ -161,33 +163,54 @@ const modalEl = document.createElement('div');
 modalEl.className = 'fullscreen-modal';
 appEl.appendChild(modalEl);
 
+let otaStatus: OtaStatusInfo = {
+  state: 'idle',
+  message: `v${APP_VERSION} • Signed OTA Ready`,
+  currentVersion: APP_VERSION,
+};
+
+function updateOtaBarDom(): void {
+  const el = modalEl.querySelector<HTMLElement>('[data-ota-msg]');
+  if (el) el.textContent = otaStatus.message;
+}
+
+function runOtaCheck(showToastOnDone = false): void {
+  void checkAndApplyOtaUpdate((info) => {
+    otaStatus = info;
+    updateOtaBarDom();
+    if (showToastOnDone && (info.state === 'up_to_date' || info.state === 'error')) {
+      showToast(info.message);
+    }
+  });
+}
+
 function showTutorialModal(isMidMatch = false): void {
   modalEl.innerHTML = `
     <div class="modal-box">
       <div class="game-logo">
         <h1>FIELD MANUAL</h1>
-        <p>Two-Thumb Controls &amp; Tactics</p>
+        <p>Tactical Instrument Orbs &amp; Controls</p>
       </div>
       <div class="tutorial-card">
         <div class="tutorial-item">
-          <h4>1. THE 5-ORB THUMB ARC (TAP vs FLICK)</h4>
-          <p><b>Tap</b> any orb to open its full command grid. <b>Hold &amp; Drag</b> any orb to fire an instant Counter-Strike style flick shortcut without opening menus.</p>
+          <h4>1. THE 5 INSTRUMENT ORBS (TAP vs FLICK)</h4>
+          <p>Each orb is a live tactical gauge: <b>RADAR</b> (sonar + viewport), <b>BUILD</b> (blueprint + build arc), <b>ORDERS</b> (4-way compass dial), <b>TRAIN</b> (outer green unit ring + inner amber tech ring), and <b>UNITS</b> (live silhouettes of your selected units). <b>Tap</b> to open full controls; <b>Hold &amp; Drag</b> for instant flick shortcuts.</p>
         </div>
         <div class="tutorial-item">
-          <h4>2. RADAR ORB (FAR LEFT) — 5×7 ODD GRID</h4>
-          <p><b>Tap</b> for the 5×7 Sector Radar: Column <b>C</b> is dead-center (your HQ is <b>C7</b>, midfield is <b>C4</b>, enemy HQ is <b>C1</b>). Tap any square to glide there smoothly with neighbor overlap. <b>Drag</b> the orb like a joystick for fine camera pan.</p>
+          <h4>2. UNITS ORB — LIVE ICONS &amp; SWIPE DOWN TO CLEAR</h4>
+          <p>Your currently selected unit silhouettes &amp; count are drawn right on the <b>UNITS</b> orb. <b>Swipe your thumb DOWN</b> (↓CLR) on the UNITS orb at any time to instantly deselect all units.</p>
         </div>
         <div class="tutorial-item">
-          <h4>3. DRAW FLANKING COURSES + LIVE ETA</h4>
-          <p>Drag across the battlefield (or switch Radar to <b>DRAW FLANK</b>) to sketch a curved flanking path. White dots mark every <b>2.5 seconds</b> of travel with a live <b>ETA timer</b>—time Group 1's center push to collide right as Group 2 hits the enemy rear!</p>
+          <h4>3. SPLIT UNIT MENU (MAP vs SCREEN + DRAG QUANTITY)</h4>
+          <p>Tap <b>UNITS</b> to open the split roster: <b>LEFT = Whole Map</b>, <b>RIGHT = On Screen Now</b>. <b>Tap</b> any drawn unit tile to select ALL of them. <b>Drag DOWN</b> on a tile to reduce down to <b>1 unit</b>, or <b>UP</b> to max—perfect for peeling off exact flank squads!</p>
         </div>
         <div class="tutorial-item">
-          <h4>4. BUILD &amp; TRAIN WHILE WATCHING BATTLES</h4>
-          <p><b>BUILD</b> opens fixed base slots—use the thumb-zone <b>AUTO-BUILD</b> bar right above the orbs to drop Supply, Refineries, or Factories at base without panning home. <b>TRAIN</b> queues units &amp; tech upgrades remotely and can auto-assign new units to <b>G1–G3</b>.</p>
+          <h4>4. 5×7 ODD RADAR &amp; FINGER-DRAWN FLANKS</h4>
+          <p>Column <b>C</b> is dead-center (<b>C7</b> = South HQ, <b>C4</b> = Midfield, <b>C1</b> = Enemy HQ). Drag across the battlefield (or Radar in <b>DRAW FLANK</b> mode) to sketch curved paths with <b>2.5s ETA dots</b> and time multi-army collisions.</p>
         </div>
         <div class="tutorial-item">
-          <h4>5. UNITS ORB (FAR RIGHT) — SPECIALIZED MICRO</h4>
-          <p>Tap to grab <b>ALL ARMY</b>, Groups <b>G1–G3</b>, or specific unit roles (e.g. only <b>Siege/AoE</b> or <b>Raiders</b>). Toggle <b>ASSIGN TO G#</b> to save your current selection into a group.</p>
+          <h4>5. MACRO WHILE FIGHTING + LIVE OTA UPDATES</h4>
+          <p>Use the thumb-zone <b>AUTO-BUILD</b> bar above the orbs to build at base without panning home, and queue units remotely in <b>TRAIN</b>. Signed OTA updates download automatically with zero APK reinstalls.</p>
         </div>
       </div>
       <button class="primary-cta" data-back="1">BACK TO COMMAND MENU</button>
@@ -224,13 +247,17 @@ function showLaunchModal(isMidMatch = false): void {
     <div class="modal-box">
       <div class="game-logo">
         <h1>STARFRONT RTS</h1>
-        <p>Tactical Portrait Command • South vs North</p>
+        <p>Tactical Portrait Command • v${APP_VERSION}</p>
       </div>
       ${fCards}
       <div class="radar-toolbar" style="margin-bottom:0">${enemyBtns}</div>
       <button class="primary-cta" data-start="1">${isMidMatch ? 'START NEW MATCH' : 'DEPLOY TO BATTLEFIELD'}</button>
       ${isMidMatch ? '<button class="secondary-cta" data-resume="1">RESUME CURRENT MATCH</button>' : ''}
       <button class="secondary-cta" data-tutorial="1">HOW TO PLAY / CONTROLS TUTORIAL</button>
+      <div class="ota-bar">
+        <span data-ota-msg="1">${otaStatus.message}</span>
+        <button data-ota-chk="1">CHECK OTA</button>
+      </div>
     </div>
   `;
   modalEl.classList.remove('hidden');
@@ -255,6 +282,10 @@ function showLaunchModal(isMidMatch = false): void {
 
   modalEl.querySelector('[data-tutorial]')!.addEventListener('click', () => {
     showTutorialModal(isMidMatch);
+  });
+
+  modalEl.querySelector('[data-ota-chk]')!.addEventListener('click', () => {
+    runOtaCheck(true);
   });
 
   const resumeBtn = modalEl.querySelector('[data-resume]');
@@ -484,4 +515,6 @@ function loop(now: number): void {
 }
 
 showLaunchModal(false);
+void confirmOtaBoot();
+runOtaCheck(false);
 requestAnimationFrame(loop);
