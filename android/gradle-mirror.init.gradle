@@ -1,0 +1,14 @@
+allprojects {
+    buildscript {
+        repositories.all { repo ->
+            if (repo instanceof MavenArtifactRepository && repo.url.toString().contains("repo.maven.apache.org")) {
+                repo.url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+            }
+        }
+    }
+    repositories.all { repo ->
+        if (repo instanceof MavenArtifactRepository && repo.url.toString().contains("repo.maven.apache.org")) {
+            repo.url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+        }
+    }
+}
