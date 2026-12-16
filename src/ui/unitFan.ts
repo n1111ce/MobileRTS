@@ -125,6 +125,35 @@ export class UnitFanMenu {
     this.render();
   }
 
+  /**
+   * Begins a continuous drag directly from a pointerdown on the UNITS orb.
+   */
+  beginExternalDrag(pointerId: number, clientX: number, clientY: number): void {
+    this.activePtr = pointerId;
+    this.hoverIdx = -1;
+    this.lockedIdx = -1;
+    this.snappedWholeMap = false;
+    this.lastCountTick = -1;
+    this.pointerX = clientX;
+    this.pointerY = clientY;
+  }
+
+  moveExternalDrag(clientX: number, clientY: number): void {
+    if (!this.isOpen) return;
+    this.updateHoverAndQuantity(clientX, clientY);
+  }
+
+  /**
+   * Commits whatever wedge/quantity was aimed at during a continuous press-drag from the UNITS orb.
+   * Returns true if a selection was committed.
+   */
+  endExternalDrag(): boolean {
+    if (!this.isOpen) return false;
+    this.activePtr = null;
+    this.badgeEl.classList.remove('visible');
+    return this.commitActiveWedge(true);
+  }
+
   close(): void {
     if (!this.isOpen) return;
     this.isOpen = false;
@@ -400,55 +429,58 @@ export class UnitFanMenu {
       e.stopPropagation();
       this.activePtr = null;
       this.badgeEl.classList.remove('visible');
-
-      const chosenIdx = this.lockedIdx !== -1 ? this.lockedIdx : this.hoverIdx;
-      const wedge = this.wedges[chosenIdx];
-      if (!wedge) {
-        this.hoverIdx = -1;
-        this.lockedIdx = -1;
-        return;
-      }
-
-      const useWholeMap = this.snappedWholeMap || wedge.screenCount === 0;
-      const rect = useWholeMap ? undefined : this.camera.getVisibleWorldRect();
-      const targetMax = useWholeMap ? wedge.mapCount : wedge.screenCount;
-      const count = this.lockedIdx !== -1 ? this.currCount : targetMax;
-
-      const n = this.sim.selectUnitsByDef(
-        0,
-        wedge.id,
-        count,
-        rect,
-        { x: this.camera.x, y: this.camera.y },
-        this.selectionMode
-      );
-
-      haptics.confirm();
-      const verb =
-        this.selectionMode === 'add'
-          ? 'Added'
-          : this.selectionMode === 'remove'
-          ? 'Removed'
-          : 'Selected';
-      const scopeTxt = useWholeMap ? 'Map' : 'Screen';
-      this.callbacks.onToast(`${verb} ${n} ${wedge.label} (${scopeTxt})`);
-
-      if (this.lockedIdx !== -1 && count < targetMax) {
-        this.callbacks.onTutorialEvent?.('partial_select');
-      }
-
-      // If in +ADD or -SUB mode, keep fan open so player can rapidly compose multi-type armies!
-      if (this.selectionMode === 'replace') {
-        this.callbacks.onClose();
-      } else {
-        this.hoverIdx = -1;
-        this.lockedIdx = -1;
-        this.snappedWholeMap = false;
-      }
+      this.commitActiveWedge(false);
     };
 
     this.canvas.addEventListener('pointerup', finish);
     this.canvas.addEventListener('pointercancel', finish);
+  }
+
+  private commitActiveWedge(alwaysCloseOnSuccess: boolean): boolean {
+    const chosenIdx = this.lockedIdx !== -1 ? this.lockedIdx : this.hoverIdx;
+    const wedge = this.wedges[chosenIdx];
+    if (!wedge) {
+      this.hoverIdx = -1;
+      this.lockedIdx = -1;
+      return false;
+    }
+
+    const useWholeMap = this.snappedWholeMap || wedge.screenCount === 0;
+    const rect = useWholeMap ? undefined : this.camera.getVisibleWorldRect();
+    const targetMax = useWholeMap ? wedge.mapCount : wedge.screenCount;
+    const count = this.lockedIdx !== -1 ? this.currCount : targetMax;
+
+    const n = this.sim.selectUnitsByDef(
+      0,
+      wedge.id,
+      count,
+      rect,
+      { x: this.camera.x, y: this.camera.y },
+      this.selectionMode
+    );
+
+    haptics.confirm();
+    const verb =
+      this.selectionMode === 'add'
+        ? 'Added'
+        : this.selectionMode === 'remove'
+        ? 'Removed'
+        : 'Selected';
+    const scopeTxt = useWholeMap ? 'Map' : 'Screen';
+    this.callbacks.onToast(`${verb} ${n} ${wedge.label} (${scopeTxt})`);
+
+    if (this.lockedIdx !== -1 && count < targetMax) {
+      this.callbacks.onTutorialEvent?.('partial_select');
+    }
+
+    if (alwaysCloseOnSuccess || this.selectionMode === 'replace') {
+      this.callbacks.onClose();
+    } else {
+      this.hoverIdx = -1;
+      this.lockedIdx = -1;
+      this.snappedWholeMap = false;
+    }
+    return true;
   }
 
   /**

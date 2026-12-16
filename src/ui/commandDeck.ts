@@ -26,16 +26,16 @@ interface OrbDragState {
   currX: number;
   currY: number;
   dragged: boolean;
+  wasAlreadyOpen: boolean;
+  hoveredTarget: HTMLElement | null;
 }
 
 /**
  * The 5-Orb Thumb Arc Tactical Command Deck:
- *   1. Far Left:      RADAR  (Tap = 5x7 Radar, Swipe = Step Grid-by-Grid, Far Swipe Down = Snap Home Base)
- *   2. Bottom Left:   BUILD  (Tap = Circular Build Wheel, Drag = Quick-Flick)
- *   3. Bottom Center: ORDERS (Tap = Circular Orders Wheel, Drag = Instant Flick)
- *   4. Bottom Right:  TRAIN  (Tap = Tabbed Units/Tech Menu, Drag = Quick-Train)
- *   5. Far Right:     UNITS  (Tap = Fanned Radial Unit Selector, Double-Tap = Jump to Selected Units,
- *                             Swipe Down = Clear Selection, Left-Thumb Strip = +ADD/-SUB/SET G1-G3)
+ *   Unified Press-Drag-Release model on EVERY orb:
+ *   - Press & Drag directly from the orb into its radial menu / fan / underneath Tower of Orbs,
+ *     then lift your thumb to execute in ONE smooth motion!
+ *   - Quick Tap toggles the menu open/closed (Double-Tap UNITS jumps camera to selected units).
  */
 export class CommandDeck {
   activeOverlay: ActiveOverlay = null;
@@ -56,6 +56,8 @@ export class CommandDeck {
   private overlayCardEl!: HTMLElement;
   private flickEl!: HTMLElement;
   private unitsOrbEl!: HTMLElement;
+  private unitsTowerEl!: HTMLElement;
+  private radarTowerEl!: HTMLElement;
 
   // HUD top elements
   private mineralsEl!: HTMLElement;
@@ -159,6 +161,36 @@ export class CommandDeck {
     `;
     this.root.appendChild(this.dockEl);
 
+    // Underneath Tower of Orbs for UNITS: (✕) Deselect All
+    this.unitsTowerEl = document.createElement('div');
+    this.unitsTowerEl.className = 'orb-tower tower-right';
+    this.unitsTowerEl.innerHTML = `
+      <button class="tower-orb danger" data-tower="clear_units">
+        <span class="tower-orb-ico">✕</span>
+        <span>CLEAR</span>
+      </button>
+    `;
+    this.root.appendChild(this.unitsTowerEl);
+    this.unitsTowerEl.querySelector('[data-tower="clear_units"]')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.executeTowerAction('clear_units');
+    });
+
+    // Underneath Tower of Orbs for RADAR: (⌂) Return to South Base
+    this.radarTowerEl = document.createElement('div');
+    this.radarTowerEl.className = 'orb-tower tower-left';
+    this.radarTowerEl.innerHTML = `
+      <button class="tower-orb" data-tower="home_base">
+        <span class="tower-orb-ico">⌂</span>
+        <span>BASE</span>
+      </button>
+    `;
+    this.root.appendChild(this.radarTowerEl);
+    this.radarTowerEl.querySelector('[data-tower="home_base"]')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.executeTowerAction('home_base');
+    });
+
     this.radarOrbCanvas = this.dockEl.querySelector('.orb-radar canvas')!;
     this.buildOrbCanvas = this.dockEl.querySelector('.orb-build canvas')!;
     this.ordersOrbCanvas = this.dockEl.querySelector('.orb-orders canvas')!;
@@ -189,6 +221,51 @@ export class CommandDeck {
     this.root.appendChild(this.backdropEl);
   }
 
+  private executeTowerAction(action: string): void {
+    if (action === 'clear_units') {
+      this.sim.clearSelection(0);
+      haptics.confirm();
+      this.callbacks.onToast('Selection cleared');
+      this.callbacks.onTutorialEvent?.('clear_selection');
+      this.closeOverlay();
+    } else if (action === 'home_base') {
+      this.camera.jumpToWorld(this.sim.state.map.playerStart.x, this.sim.state.map.playerStart.y);
+      haptics.snapHeavy();
+      this.callbacks.onToast('Returned to South Base (C7)');
+      this.callbacks.onTutorialEvent?.('radar_home');
+      this.closeOverlay();
+    }
+  }
+
+  private clearHoveredTarget(): void {
+    if (this.dragState?.hoveredTarget) {
+      this.dragState.hoveredTarget.classList.remove('hovered', 'drag-hover');
+      this.dragState.hoveredTarget = null;
+    }
+  }
+
+  private findTowerHit(towerEl: HTMLElement, x: number, y: number): HTMLElement | null {
+    const btns = towerEl.querySelectorAll<HTMLElement>('.tower-orb');
+    for (const btn of btns) {
+      const r = btn.getBoundingClientRect();
+      // Generous 10px touch halo for effortless thumb hit
+      if (x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 10 && y <= r.bottom + 10) {
+        return btn;
+      }
+    }
+    return null;
+  }
+
+  private findOverlayButtonHit(x: number, y: number): HTMLElement | null {
+    const els = document.elementsFromPoint(x, y);
+    for (const el of els) {
+      if (el instanceof HTMLElement && (el.classList.contains('radial-node') || el.classList.contains('cs-slot'))) {
+        if (!el.classList.contains('locked')) return el;
+      }
+    }
+    return null;
+  }
+
   private onOrbPointerDown(
     e: PointerEvent,
     orb: OrbDragState['orb'],
@@ -197,6 +274,9 @@ export class CommandDeck {
     e.stopPropagation();
     el.setPointerCapture(e.pointerId);
     el.classList.add('active');
+
+    const wasAlreadyOpen = this.activeOverlay === orb;
+
     this.dragState = {
       orb,
       pointerId: e.pointerId,
@@ -205,7 +285,24 @@ export class CommandDeck {
       currX: e.clientX,
       currY: e.clientY,
       dragged: false,
+      wasAlreadyOpen,
+      hoveredTarget: null,
     };
+
+    // Immediately bloom the orb's menu / tower on press so the player can drag straight into it!
+    if (orb === 'units') {
+      if (!wasAlreadyOpen) {
+        this.openOverlay('units');
+      }
+      this.unitsTowerEl.classList.add('open');
+      this.unitFan.beginExternalDrag(e.pointerId, e.clientX, e.clientY);
+    } else if (orb === 'radar') {
+      this.radarTowerEl.classList.add('open');
+    } else {
+      if (!wasAlreadyOpen) {
+        this.openOverlay(orb);
+      }
+    }
   }
 
   setHighlightedOrb(orb: OrbDragState['orb'] | null): void {
@@ -223,32 +320,69 @@ export class CommandDeck {
     this.dragState.currX = e.clientX;
     this.dragState.currY = e.clientY;
 
-    if (d > 16) {
+    if (d > 14) {
       this.dragState.dragged = true;
     }
 
-    if (this.dragState.orb === 'radar') {
-      if (this.dragState.dragged) {
-        const dir = this.getFlickDirection(dx, dy);
-        if (dir === 'down' && dy > 66) {
-          this.showFlickLabel(e.clientX, e.clientY, '⌂ HOME BASE (C7)');
-        } else {
-          const curr = this.camera.getCurrentSector();
-          const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
-          const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
-          const nc = clamp(curr.col + dc, 0, this.sim.state.map.sectorCols - 1);
-          const nr = clamp(curr.row + dr, 0, this.sim.state.map.sectorRows - 1);
-          const arrow = dir === 'up' ? '↑' : dir === 'down' ? '↓' : dir === 'left' ? '←' : '→';
-          this.showFlickLabel(e.clientX, e.clientY, `${arrow} SECTOR ${this.camera.getSectorLabel(nc, nr)}`);
+    // 1. UNITS ORB: Drag directly into Fanned Wedges OR down onto the (✕) Tower Orb underneath!
+    if (this.dragState.orb === 'units') {
+      const towerHit = this.findTowerHit(this.unitsTowerEl, e.clientX, e.clientY);
+      if (towerHit) {
+        if (this.dragState.hoveredTarget !== towerHit) {
+          this.clearHoveredTarget();
+          towerHit.classList.add('hovered');
+          this.dragState.hoveredTarget = towerHit;
+          haptics.lock();
         }
+        // Keep fan idle while hovering underneath clear tower
+        this.unitFan.moveExternalDrag(this.dragState.startX, this.dragState.startY);
+        return;
+      }
+      this.clearHoveredTarget();
+      if (this.dragState.dragged) {
+        this.unitFan.moveExternalDrag(e.clientX, e.clientY);
       }
       return;
     }
 
+    // 2. RADAR ORB: Drag down onto the (⌂ BASE) Tower Orb underneath, or Up/Left/Right to step grid!
+    if (this.dragState.orb === 'radar') {
+      const towerHit = this.findTowerHit(this.radarTowerEl, e.clientX, e.clientY);
+      if (towerHit) {
+        if (this.dragState.hoveredTarget !== towerHit) {
+          this.clearHoveredTarget();
+          towerHit.classList.add('hovered');
+          this.dragState.hoveredTarget = towerHit;
+          haptics.lock();
+        }
+        this.flickEl.classList.remove('visible');
+        return;
+      }
+      this.clearHoveredTarget();
+      if (this.dragState.dragged) {
+        const dir = this.getFlickDirection(dx, dy);
+        const curr = this.camera.getCurrentSector();
+        const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+        const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+        const nc = clamp(curr.col + dc, 0, this.sim.state.map.sectorCols - 1);
+        const nr = clamp(curr.row + dr, 0, this.sim.state.map.sectorRows - 1);
+        const arrow = dir === 'up' ? '↑' : dir === 'down' ? '↓' : dir === 'left' ? '←' : '→';
+        this.showFlickLabel(e.clientX, e.clientY, `${arrow} SECTOR ${this.camera.getSectorLabel(nc, nr)}`);
+      }
+      return;
+    }
+
+    // 3. BUILD / ORDERS / TRAIN ORBS: Live hit-test directly onto the bloomed radial/slot nodes!
     if (this.dragState.dragged) {
-      const dir = this.getFlickDirection(dx, dy);
-      const label = this.getFlickActionLabel(this.dragState.orb, dir);
-      this.showFlickLabel(e.clientX, e.clientY, label);
+      const btnHit = this.findOverlayButtonHit(e.clientX, e.clientY);
+      if (btnHit !== this.dragState.hoveredTarget) {
+        this.clearHoveredTarget();
+        if (btnHit) {
+          btnHit.classList.add('drag-hover');
+          this.dragState.hoveredTarget = btnHit;
+          haptics.tick();
+        }
+      }
     }
   }
 
@@ -259,59 +393,99 @@ export class CommandDeck {
     this.flickEl.classList.remove('visible');
 
     const ds = this.dragState;
+    const hovered = ds.hoveredTarget;
+    this.clearHoveredTarget();
     this.dragState = null;
     this.joystickVec = { x: 0, y: 0 };
 
-    if (!ds.dragged) {
-      // Double-tapping UNITS orb jumps camera straight to selected units!
-      if (ds.orb === 'units') {
-        const now = performance.now();
-        if (now - this.lastUnitsTapTime < 330) {
-          this.lastUnitsTapTime = 0;
-          const centroid = this.sim.getSelectedCentroid(0);
-          if (centroid) {
-            this.closeOverlay();
-            this.camera.jumpToWorld(centroid.x, centroid.y);
-            haptics.snapHeavy();
-            this.callbacks.onToast('Centered on selected units');
-            return;
-          }
+    // A. Released on an underneath Tower Orb ((✕) Clear or (⌂) Base)!
+    if (hovered && hovered.dataset.tower) {
+      this.executeTowerAction(hovered.dataset.tower);
+      return;
+    }
+
+    // B. UNITS ORB release
+    if (ds.orb === 'units') {
+      if (ds.dragged) {
+        const committed = this.unitFan.endExternalDrag();
+        if (!committed) {
+          // Released back on center or outside -> close cleanly
+          this.closeOverlay();
         }
-        this.lastUnitsTapTime = now;
+        return;
       }
+
+      // Quick tap on UNITS orb: check double-tap -> jump camera to selected units!
+      const now = performance.now();
+      if (now - this.lastUnitsTapTime < 330) {
+        this.lastUnitsTapTime = 0;
+        const centroid = this.sim.getSelectedCentroid(0);
+        if (centroid) {
+          this.closeOverlay();
+          this.camera.jumpToWorld(centroid.x, centroid.y);
+          haptics.snapHeavy();
+          this.callbacks.onToast('Centered on selected units');
+          return;
+        }
+      }
+      this.lastUnitsTapTime = now;
 
       haptics.tap();
-      if (this.activeOverlay === ds.orb) {
+      if (ds.wasAlreadyOpen) {
+        this.closeOverlay();
+      }
+      return;
+    }
+
+    // C. RADAR ORB release
+    if (ds.orb === 'radar') {
+      if (ds.dragged) {
+        this.radarTowerEl.classList.remove('open');
+        const dx = ds.currX - ds.startX;
+        const dy = ds.currY - ds.startY;
+        const dir = this.getFlickDirection(dx, dy);
+        if (dir === 'down' && dy > 66) {
+          this.executeTowerAction('home_base');
+        } else {
+          const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+          const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+          const stepped = this.camera.stepSector(dc, dr);
+          haptics.tick();
+          this.callbacks.onToast(`Sector ${stepped.label}`);
+          this.callbacks.onTutorialEvent?.('radar_step');
+        }
+        return;
+      }
+
+      // Quick tap on RADAR orb -> toggle 5x7 Sector Radar + keep Base tower available
+      haptics.tap();
+      if (ds.wasAlreadyOpen) {
         this.closeOverlay();
       } else {
-        this.openOverlay(ds.orb);
+        this.openOverlay('radar');
       }
       return;
     }
 
-    const dx = ds.currX - ds.startX;
-    const dy = ds.currY - ds.startY;
-    const dir = this.getFlickDirection(dx, dy);
-
-    if (ds.orb === 'radar') {
-      if (dir === 'down' && dy > 66) {
-        this.camera.jumpToWorld(this.sim.state.map.playerStart.x, this.sim.state.map.playerStart.y);
-        haptics.snapHeavy();
-        this.callbacks.onToast('Snapped to South Base (C7)');
-        this.callbacks.onTutorialEvent?.('radar_home');
+    // D. BUILD / ORDERS / TRAIN ORB release
+    if (ds.dragged) {
+      if (hovered) {
+        haptics.tap();
+        hovered.click();
+        if (ds.orb === 'train') {
+          this.closeOverlay();
+        }
       } else {
-        const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
-        const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
-        const stepped = this.camera.stepSector(dc, dr);
-        haptics.tick();
-        this.callbacks.onToast(`Sector ${stepped.label}`);
-        this.callbacks.onTutorialEvent?.('radar_step');
+        this.closeOverlay();
       }
       return;
     }
 
+    // Quick tap on BUILD / ORDERS / TRAIN -> toggle open/closed
     haptics.tap();
-    this.executeFlickAction(ds.orb, dir);
+    if (ds.wasAlreadyOpen) {
+      this.closeOverlay();
+    }
   }
 
   private getFlickDirection(dx: number, dy: number): 'up' | 'down' | 'left' | 'right' {
@@ -319,101 +493,6 @@ export class CommandDeck {
       return dx > 0 ? 'right' : 'left';
     }
     return dy > 0 ? 'down' : 'up';
-  }
-
-  private getFlickActionLabel(
-    orb: Exclude<OrbDragState['orb'], 'radar'>,
-    dir: 'up' | 'down' | 'left' | 'right'
-  ): string {
-    if (orb === 'orders') {
-      return dir === 'up'
-        ? '⚔ ATTACK-MOVE'
-        : dir === 'right'
-        ? '➜ FLANK MOVE'
-        : dir === 'left'
-        ? '🛡 HOLD'
-        : '↩ RETREAT BASE';
-    }
-    if (orb === 'units') {
-      return dir === 'down'
-        ? '✕ CLEAR SELECTION'
-        : dir === 'up'
-        ? 'SELECT ALL ARMY'
-        : dir === 'left'
-        ? 'SELECT G1'
-        : 'SELECT G2';
-    }
-    if (orb === 'build') {
-      return dir === 'up'
-        ? 'BUILD SUPPLY'
-        : dir === 'right'
-        ? 'BUILD BARRACKS'
-        : dir === 'left'
-        ? 'BUILD EXTRACTOR'
-        : 'BUILD TURRET';
-    }
-    const units = this.sim.getFactionUnits(0);
-    if (dir === 'left') return `TRAIN ${units[0]?.shortName ?? 'WORKER'}`;
-    if (dir === 'up') return `TRAIN ${units[1]?.shortName ?? 'CORE'}`;
-    if (dir === 'right') return `TRAIN ${units[2]?.shortName ?? 'HEAVY'}`;
-    return `TRAIN ${units[4]?.shortName ?? 'SIEGE'}`;
-  }
-
-  private executeFlickAction(
-    orb: Exclude<OrbDragState['orb'], 'radar'>,
-    dir: 'up' | 'down' | 'left' | 'right'
-  ): void {
-    if (orb === 'orders') {
-      if (dir === 'up') {
-        this.setOrderMode('attack_move');
-      } else if (dir === 'right') {
-        this.setOrderMode('move');
-      } else if (dir === 'left') {
-        this.sim.issuePathOrderToSelected(0, 'hold', []);
-        this.callbacks.onToast('Selected units Holding Position');
-      } else {
-        const home = this.sim.state.map.playerStart;
-        this.sim.issuePathOrderToSelected(0, 'retreat', [{ x: home.x, y: home.y - 160 }]);
-        this.callbacks.onToast('Retreating to South Base!');
-      }
-      return;
-    }
-
-    if (orb === 'units') {
-      if (dir === 'down') {
-        this.sim.clearSelection(0);
-        this.callbacks.onToast('Selection cleared');
-        this.callbacks.onTutorialEvent?.('clear_selection');
-        return;
-      }
-      const filter = dir === 'up' ? 'combat' : dir === 'left' ? 'g1' : 'g2';
-      const n = this.sim.selectByFilter(0, filter);
-      this.callbacks.onToast(`Selected ${n} units (${filter.toUpperCase()})`);
-      return;
-    }
-
-    if (orb === 'build') {
-      const roleMap = { up: 'supply', right: 'barracks', left: 'extractor', down: 'turret' } as const;
-      const bDef = this.sim.getFactionBuildings(0).find((b) => b.role === roleMap[dir]);
-      if (bDef) {
-        this.callbacks.onStartPlaceBuilding(bDef.id);
-        this.callbacks.onToast(`Tap map or hit AUTO-BUILD (${bDef.name})`);
-      }
-      return;
-    }
-
-    const units = this.sim.getFactionUnits(0);
-    const idx = dir === 'left' ? 0 : dir === 'up' ? 1 : dir === 'right' ? 2 : 4;
-    const uDef = units[idx] ?? units[1];
-    if (uDef) {
-      if (this.sim.trainUnit(0, uDef.id)) {
-        this.callbacks.onToast(`Queued ${uDef.name}`);
-        this.callbacks.onTutorialEvent?.('train_unit');
-      } else {
-        const chk = this.sim.canTrainUnit(0, uDef.id);
-        this.callbacks.onToast(`${uDef.shortName}: ${chk.reason ?? 'Busy'}`);
-      }
-    }
   }
 
   private showFlickLabel(x: number, y: number, text: string): void {
@@ -434,6 +513,8 @@ export class CommandDeck {
 
   openOverlay(which: Exclude<ActiveOverlay, null>): void {
     this.unitFan.close();
+    this.unitsTowerEl.classList.toggle('open', which === 'units');
+    this.radarTowerEl.classList.toggle('open', which === 'radar');
     this.activeOverlay = which;
     this.dockEl.classList.add('has-open');
     this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {
@@ -446,7 +527,6 @@ export class CommandDeck {
       return;
     }
 
-    // Anchor bloom animation directly to the tapped orb's position
     const originMap: Record<Exclude<ActiveOverlay, null>, string> = {
       radar: '15% 100%',
       build: '30% 100%',
@@ -457,7 +537,6 @@ export class CommandDeck {
     this.overlayCardEl.style.transformOrigin = originMap[which];
     this.overlayCardEl.classList.toggle('radial-pod', which === 'build' || which === 'orders');
 
-    // Re-trigger bloom animation cleanly when switching orbs directly
     this.overlayCardEl.style.animation = 'none';
     void this.overlayCardEl.offsetHeight;
     this.overlayCardEl.style.animation = '';
@@ -471,6 +550,8 @@ export class CommandDeck {
     this.expandedRadarCanvas = null;
     this.radarDrawPath = null;
     this.unitFan.close();
+    this.unitsTowerEl.classList.remove('open');
+    this.radarTowerEl.classList.remove('open');
     this.flickEl.classList.remove('visible');
     this.dockEl.classList.remove('has-open');
     this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {

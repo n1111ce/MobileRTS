@@ -1018,5 +1018,99 @@
   background: rgba(34, 26, 10, 0.96);
 }
 
+/* UNDERNEATH TOWER OF ORBS (drops cleanly below UNITS and RADAR orbs) */
+@keyframes towerDrop {
+  0% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.45);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.orb-tower {
+  position: fixed;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 16px);
+  z-index: 46;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.orb-tower.open {
+  display: flex;
+}
+
+.orb-tower.tower-right {
+  right: 26px;
+}
+
+.orb-tower.tower-left {
+  left: 26px;
+}
+
+.tower-orb {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 28%, #262e3a, #0e1218 82%);
+  border: 2px solid rgba(212, 162, 76, 0.72);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.8);
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+  animation: towerDrop 0.16s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  transition: transform 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease, background 0.1s ease;
+}
+
+.tower-orb.danger {
+  border-color: rgba(224, 82, 82, 0.8);
+  color: #fca5a5;
+}
+
+.tower-orb-ico {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.tower-orb.hovered {
+  transform: scale(1.18) !important;
+  border-color: #fde68a !important;
+  background: radial-gradient(circle at 35% 28%, #47391e, #1b160c 82%) !important;
+  color: #fde68a !important;
+  box-shadow: 0 0 24px rgba(253, 230, 138, 0.65), 0 8px 22px rgba(0, 0, 0, 0.85) !important;
+}
+
+.tower-orb.danger.hovered {
+  border-color: #f87171 !important;
+  background: radial-gradient(circle at 35% 28%, #521d24, #220b0f 82%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 24px rgba(248, 113, 113, 0.72), 0 8px 22px rgba(0, 0, 0, 0.85) !important;
+}
+
+/* Live Press-Drag Hover Highlight on Radial Wheels & CS Slots */
+.radial-node.drag-hover,
+.cs-slot.drag-hover {
+  transform: scale(1.14) !important;
+  border-color: #fde68a !important;
+  background: rgba(212, 162, 76, 0.28) !important;
+  box-shadow: 0 0 18px rgba(253, 230, 138, 0.55) !important;
+}
+
+
 
 

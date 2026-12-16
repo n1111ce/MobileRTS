@@ -13,9 +13,9 @@ interface TutorialStep {
 const STEPS: TutorialStep[] = [
   {
     event: 'partial_select',
-    title: '1/11 • FANNED UNIT SELECTOR',
+    title: '1/11 • PRESS & DRAG THE UNIT FAN',
     instruction:
-      'Tap UNITS (right) to open the fan → hold on MAR for a moment until it locks, then slide IN/OUT to pick 1–3 Marines! (Outer rim = Whole Map; double-tap UNITS anytime to jump to selection.)',
+      'Press UNITS (right) and drag straight into MAR without lifting → pause 150ms until it locks, then slide IN/OUT for 1–3 Marines and release!',
     highlightOrb: 'units',
   },
   {
@@ -27,21 +27,23 @@ const STEPS: TutorialStep[] = [
   },
   {
     event: 'clear_selection',
-    title: '3/11 • SWIPE DOWN TO CLEAR',
-    instruction: 'Swipe your thumb DOWN on the UNITS orb (↓CLR) to clear your selection.',
+    title: '3/11 • CLEAR VIA TOWER ORB (✕)',
+    instruction:
+      'Press UNITS and drag straight DOWN onto the (✕) CLEAR orb underneath until it lights up, then release!',
     highlightOrb: 'units',
   },
   {
     event: 'radar_step',
     title: '4/11 • GRID-BY-GRID MAP STEP',
     instruction:
-      'Swipe UP on the RADAR orb (left) to step one sector North and inspect the Fog of War.',
+      'Press RADAR (left) and drag UP to step one sector North and inspect the Fog of War.',
     highlightOrb: 'radar',
   },
   {
     event: 'radar_home',
-    title: '5/11 • SNAP BACK TO BASE',
-    instruction: 'Swipe FAR DOWN on the RADAR orb to snap straight back to South HQ (C7).',
+    title: '5/11 • RETURN HOME VIA BASE ORB',
+    instruction:
+      'Press RADAR and drag DOWN onto the (⌂) BASE orb underneath until it highlights, then release to snap back to South HQ (C7)!',
     highlightOrb: 'radar',
   },
   {
