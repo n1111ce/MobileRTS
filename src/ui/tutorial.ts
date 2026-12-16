@@ -1,7 +1,9 @@
+import type { GameSimulation } from '../sim/engine';
 import type { CommandDeck } from './commandDeck';
 
 interface TutorialStep {
-  event: string;
+  event?: string;
+  check?: (sim: GameSimulation) => boolean;
   title: string;
   instruction: string;
   highlightOrb: 'radar' | 'build' | 'orders' | 'train' | 'units' | null;
@@ -10,52 +12,94 @@ interface TutorialStep {
 const STEPS: TutorialStep[] = [
   {
     event: 'partial_select',
-    title: '1/7 • SPLIT A SQUAD',
-    instruction: 'Tap UNITS (right) → drag DOWN on MAR (On Screen) to pick 1–3 Marines.',
+    title: '1/11 • SPLIT A SQUAD',
+    instruction:
+      'Tap UNITS (right) → drag DOWN on MAR (On Screen) to pick 1–3 Marines. (Tap UNITS again anytime to close.)',
     highlightOrb: 'units',
   },
   {
     event: 'draw_path',
-    title: '2/7 • DRAW A FLANKING PATH',
-    instruction: 'Drag your finger in a curve on the battlefield to draw a route with 2.5s ETA ticks.',
+    title: '2/11 • DRAW A FLANKING PATH',
+    instruction:
+      'Drag your finger in a curve on the battlefield to draw a flanking course with 2.5s ETA dots!',
     highlightOrb: null,
   },
   {
     event: 'clear_selection',
-    title: '3/7 • CLEAR SELECTION',
-    instruction: 'Swipe your thumb DOWN on the UNITS orb (↓CLR) to deselect all units.',
+    title: '3/11 • SWIPE DOWN TO CLEAR',
+    instruction: 'Swipe your thumb DOWN on the UNITS orb (↓CLR) to clear your selection.',
     highlightOrb: 'units',
   },
   {
     event: 'radar_step',
-    title: '4/7 • GRID-BY-GRID MAP STEP',
-    instruction: 'Swipe UP on the RADAR orb (left) to move one sector North on the 5×7 grid.',
+    title: '4/11 • GRID-BY-GRID MAP STEP',
+    instruction:
+      'Swipe UP on the RADAR orb (left) to step one sector North and inspect the Fog of War.',
     highlightOrb: 'radar',
   },
   {
     event: 'radar_home',
-    title: '5/7 • SNAP BACK TO BASE',
+    title: '5/11 • SNAP BACK TO BASE',
     instruction: 'Swipe FAR DOWN on the RADAR orb to snap straight back to South HQ (C7).',
     highlightOrb: 'radar',
   },
   {
-    event: 'build_placed',
-    title: '6/7 • THUMB-ZONE AUTO-BUILD',
-    instruction: 'Tap BUILD → pick Supply Depot (SUP) → tap AUTO-BUILD above the orbs.',
+    check: (sim) =>
+      sim.state.buildings.some((b) => b.team === 0 && sim.getBuildingDef(b.defId).role === 'supply'),
+    title: '6/11 • GRID BUILD & WALL-OFF',
+    instruction:
+      'Tap BUILD → pick Supply Depot (SUP) → tap green StarCraft grid tiles (or AUTO-BUILD) to raise Supply!',
     highlightOrb: 'build',
   },
   {
-    event: 'train_unit',
-    title: '7/7 • REMOTE PRODUCTION',
-    instruction: 'Tap TRAIN → queue a Marine (MAR) while watching the battlefield!',
+    check: (sim) =>
+      sim.state.buildings.some(
+        (b) => b.team === 0 && sim.getBuildingDef(b.defId).role === 'extractor'
+      ),
+    title: '7/11 • HARVEST PLASMA GAS',
+    instruction:
+      'Tap BUILD → pick Refinery (REF) → tap a green Gas Geyser (or AUTO-BUILD) for automatic Gas income!',
+    highlightOrb: 'build',
+  },
+  {
+    check: (sim) =>
+      sim.state.buildings.some((b) => b.team === 0 && sim.getBuildingDef(b.defId).role === 'tech'),
+    title: '8/11 • BUILD A TECH LAB',
+    instruction:
+      'Tap BUILD → place a Tech Lab (TECH) to unlock heavy units & weapon/armor upgrades.',
+    highlightOrb: 'build',
+  },
+  {
+    event: 'research_started',
+    check: (sim) =>
+      sim.state.buildings.some((b) => b.team === 0 && b.researchQueue.length > 0) ||
+      Object.values(sim.state.players[0].upgradeLevels).some((lvl) => lvl > 0),
+    title: '9/11 • UPGRADE YOUR ARMY',
+    instruction:
+      'Once Tech Lab finishes, tap TRAIN → switch to TECH tab → start Weapons (ATK+) or Armor (ARM+)!',
     highlightOrb: 'train',
+  },
+  {
+    check: (sim) =>
+      sim.state.units.filter((u) => u.team === 0 && u.role !== 'worker').length >= 8,
+    title: '10/11 • BUILD AN ASSAULT FORCE',
+    instruction:
+      'Tap TRAIN → UNITS tab and train Marines/Marauders until you have at least 8 combat units!',
+    highlightOrb: 'train',
+  },
+  {
+    check: (sim) => sim.state.winner === 0,
+    title: '11/11 • DESTROY THE NORTH BASE!',
+    instruction:
+      'Select ALL combat units (UNITS → ALL), push North through the Fog of War to C1, and wipe out the enemy!',
+    highlightOrb: 'units',
   },
 ];
 
 /**
- * Live Interactive Gameplay Tutorial Coach.
- * Runs inside an actual playable match, highlights the active orb,
- * and automatically advances as the player performs each real control gesture.
+ * Full-Match Interactive Gameplay Tutorial Coach.
+ * Runs against a passive non-attacking training AI so the player can read
+ * comfortably, master every orb gesture, tech up, build an army, and win!
  */
 export class InteractiveTutorial {
   active = false;
@@ -88,14 +132,26 @@ export class InteractiveTutorial {
     if (!this.active) return;
     const step = STEPS[this.stepIdx];
     if (!step || step.event !== event) return;
+    this.advance();
+  }
 
+  checkState(sim: GameSimulation): void {
+    if (!this.active) return;
+    const step = STEPS[this.stepIdx];
+    if (!step || !step.check) return;
+    if (step.check(sim)) {
+      this.advance();
+    }
+  }
+
+  private advance(): void {
     this.stepIdx++;
     if (this.stepIdx >= STEPS.length) {
-      this.onToast('TUTORIAL COMPLETE! Crush the North base!');
+      this.onToast('MISSION ACCOMPLISHED — TUTORIAL COMPLETE!');
       this.stop();
       return;
     }
-    this.onToast('Nice! Next maneuver →');
+    this.onToast('Objective complete! Next step →');
     this.render();
   }
 
@@ -109,24 +165,18 @@ export class InteractiveTutorial {
     this.deck.setHighlightedOrb(step.highlightOrb);
     this.el.innerHTML = `
       <div class="tutorial-coach-hdr">
-        <span>LIVE TRAINING • ${step.title}</span>
+        <span>TRAINING • ${step.title}</span>
       </div>
       <div class="tutorial-coach-body">${step.instruction}</div>
       <div class="tutorial-coach-actions">
         <button data-tut="skip">SKIP STEP</button>
-        <button data-tut="exit">EXIT TUTORIAL</button>
+        <button data-tut="exit">EXIT</button>
       </div>
     `;
     this.el.classList.add('visible');
 
     this.el.querySelector('[data-tut="skip"]')!.addEventListener('click', () => {
-      this.stepIdx++;
-      if (this.stepIdx >= STEPS.length) {
-        this.onToast('Tutorial finished — fight on!');
-        this.stop();
-      } else {
-        this.render();
-      }
+      this.advance();
     });
     this.el.querySelector('[data-tut="exit"]')!.addEventListener('click', () => {
       this.stop();

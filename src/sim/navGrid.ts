@@ -22,6 +22,7 @@ export class NavGrid {
   readonly rows: number;
   readonly width: number;
   readonly height: number;
+  readonly staticBlocked: Uint8Array;
   readonly blocked: Uint8Array;
   readonly obstacles: RectObstacle[];
 
@@ -37,6 +38,7 @@ export class NavGrid {
     this.rows = Math.ceil(map.height / this.cellSize);
     this.obstacles = map.obstacles;
     const total = this.cols * this.rows;
+    this.staticBlocked = new Uint8Array(total);
     this.blocked = new Uint8Array(total);
     this.distBuf = new Int32Array(total);
     this.queueBuf = new Int32Array(total);
@@ -45,7 +47,7 @@ export class NavGrid {
   }
 
   private bakeStaticObstacles(): void {
-    const pad = 12;
+    const pad = 10;
     for (let r = 0; r < this.rows; r++) {
       const cy = (r + 0.5) * this.cellSize;
       for (let c = 0; c < this.cols; c++) {
@@ -58,12 +60,53 @@ export class NavGrid {
             cy >= o.y - pad &&
             cy <= o.y + o.h + pad
           ) {
+            this.staticBlocked[r * this.cols + c] = 1;
             this.blocked[r * this.cols + c] = 1;
             break;
           }
         }
       }
     }
+  }
+
+  /**
+   * Re-bakes dynamic building footprints onto the walkability grid and clears
+   * cached flow fields so wall-offs immediately redirect units around structures.
+   */
+  rebuildBuildingFootprints(
+    buildings: ReadonlyArray<{ x: number; y: number; gridTiles: number }>
+  ): void {
+    this.blocked.set(this.staticBlocked);
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      const half = (b.gridTiles * this.cellSize) / 2;
+      const minC = clamp(Math.floor((b.x - half + 2) / this.cellSize), 0, this.cols - 1);
+      const maxC = clamp(Math.floor((b.x + half - 2) / this.cellSize), 0, this.cols - 1);
+      const minR = clamp(Math.floor((b.y - half + 2) / this.cellSize), 0, this.rows - 1);
+      const maxR = clamp(Math.floor((b.y + half - 2) / this.cellSize), 0, this.rows - 1);
+      for (let r = minR; r <= maxR; r++) {
+        for (let c = minC; c <= maxC; c++) {
+          this.blocked[r * this.cols + c] = 1;
+        }
+      }
+    }
+    this.cache.clear();
+  }
+
+  snapToBuildGrid(x: number, y: number, gridTiles: number): Vec2 {
+    const cs = this.cellSize;
+    const half = (gridTiles * cs) / 2;
+    const snappedLeft = Math.round((x - half) / cs) * cs;
+    const snappedTop = Math.round((y - half) / cs) * cs;
+    return {
+      x: clamp(snappedLeft + half, half + cs, this.width - half - cs),
+      y: clamp(snappedTop + half, half + cs, this.height - half - cs),
+    };
+  }
+
+  isBuildCellBlocked(col: number, row: number): boolean {
+    if (col < 1 || row < 1 || col >= this.cols - 1 || row >= this.rows - 1) return true;
+    return this.blocked[row * this.cols + col] === 1;
   }
 
   worldToCell(x: number, y: number): { c: number; r: number; idx: number } {

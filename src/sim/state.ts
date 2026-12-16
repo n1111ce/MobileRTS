@@ -55,6 +55,7 @@ export interface BuildingEntity {
   x: number;
   y: number;
   radius: number;
+  gridTiles: number; // StarCraft tile footprint (e.g., 3 = 3x3, 2 = 2x2)
   hp: number;
   maxHp: number;
   shield: number;

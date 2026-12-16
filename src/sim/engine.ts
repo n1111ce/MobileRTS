@@ -9,6 +9,7 @@ import type {
   UpgradeDef,
   UpgradeEffectType,
 } from '../data/types';
+import { FogOfWar } from './fog';
 import { NavGrid } from './navGrid';
 import { SpatialHashGrid } from './spatialHash';
 import type {
@@ -27,6 +28,7 @@ import { clamp, dist, distSq, resamplePath, simplifyPath, type Vec2 } from './ve
 export class GameSimulation {
   readonly state: SimState;
   readonly nav: NavGrid;
+  readonly fog: FogOfWar;
 
   private nextId = 1;
   private readonly unitDefs = new Map<string, UnitDef>();
@@ -46,6 +48,7 @@ export class GameSimulation {
     }
 
     this.nav = new NavGrid(map);
+    this.fog = new FogOfWar(map);
 
     const resources: ResourceNode[] = map.resources.map((r) => ({
       id: this.allocId(),
@@ -102,7 +105,30 @@ export class GameSimulation {
     };
 
     this.spawnInitialBases();
+    this.nav.rebuildBuildingFootprints(this.state.buildings);
+    this.updateFogOfWar();
     this.recomputeSupply();
+  }
+
+  getBuildingGridTiles(def: BuildingDef): number {
+    if (def.role === 'hq') return 3; // 3x3 (120x120)
+    return 2; // 2x2 (80x80) for Barracks, Factory, Supply, Tech, Turret, Extractor
+  }
+
+  updateFogOfWar(): void {
+    this.fog.beginVisionPass();
+    for (let i = 0; i < this.state.buildings.length; i++) {
+      const b = this.state.buildings[i];
+      if (b.team !== 0 || b.hp <= 0) continue;
+      const def = this.getBuildingDef(b.defId);
+      this.fog.revealCircle(b.x, b.y, def.sightRange);
+    }
+    for (let i = 0; i < this.state.units.length; i++) {
+      const u = this.state.units[i];
+      if (u.team !== 0 || u.hp <= 0) continue;
+      const def = this.getUnitDef(u.defId);
+      this.fog.revealCircle(u.x, u.y, def.sightRange);
+    }
   }
 
   private allocId(): number {
@@ -221,13 +247,16 @@ export class GameSimulation {
     x: number,
     y: number
   ): BuildingEntity {
+    const gridTiles = this.getBuildingGridTiles(def);
+    const snapped = this.nav.snapToBuildGrid(x, y, gridTiles);
     const b: BuildingEntity = {
       id: this.allocId(),
       team,
       defId: def.id,
-      x,
-      y,
+      x: snapped.x,
+      y: snapped.y,
       radius: def.radius,
+      gridTiles,
       hp: def.maxHp,
       maxHp: def.maxHp,
       shield: def.maxShield,
@@ -326,45 +355,55 @@ export class GameSimulation {
     buildingDefId: string,
     x: number,
     y: number
-  ): { ok: boolean; reason?: string; snapX: number; snapY: number; gasNode?: ResourceNode } {
+  ): { ok: boolean; reason?: string; snapX: number; snapY: number; gridTiles: number; gasNode?: ResourceNode } {
     const def = this.getBuildingDef(buildingDefId);
+    const gridTiles = this.getBuildingGridTiles(def);
     const player = this.state.players[team];
-
-    if (player.minerals < def.costMinerals || player.gas < def.costGas) {
-      return { ok: false, reason: 'Not enough resources', snapX: x, snapY: y };
-    }
-    if (def.requiresBuilding && !this.hasCompletedBuilding(team, def.requiresBuilding)) {
-      return { ok: false, reason: `Requires ${def.requiresBuilding}`, snapX: x, snapY: y };
-    }
 
     if (def.mustPlaceNearResource) {
       const node = this.findSnapGasNode(x, y, 220);
       if (!node) {
-        return { ok: false, reason: 'Place on a Gas Geyser', snapX: x, snapY: y };
+        return { ok: false, reason: 'Place on a Gas Geyser', snapX: x, snapY: y, gridTiles };
       }
-      return { ok: true, snapX: node.x, snapY: node.y, gasNode: node };
+      if (player.minerals < def.costMinerals || player.gas < def.costGas) {
+        return { ok: false, reason: 'Not enough resources', snapX: node.x, snapY: node.y, gridTiles };
+      }
+      return { ok: true, snapX: node.x, snapY: node.y, gridTiles, gasNode: node };
     }
 
-    if (this.nav.isPointBlocked(x, y, def.radius + 8)) {
-      return { ok: false, reason: 'Blocked by terrain', snapX: x, snapY: y };
+    const snapped = this.nav.snapToBuildGrid(x, y, gridTiles);
+    const sx = snapped.x;
+    const sy = snapped.y;
+
+    if (player.minerals < def.costMinerals || player.gas < def.costGas) {
+      return { ok: false, reason: 'Not enough resources', snapX: sx, snapY: sy, gridTiles };
+    }
+    if (def.requiresBuilding && !this.hasCompletedBuilding(team, def.requiresBuilding)) {
+      return { ok: false, reason: `Requires ${def.requiresBuilding}`, snapX: sx, snapY: sy, gridTiles };
     }
 
-    for (const b of this.state.buildings) {
-      const minD = b.radius + def.radius + 14;
-      if (distSq({ x, y }, b) < minD * minD) {
-        return { ok: false, reason: 'Too close to structure', snapX: x, snapY: y };
+    // Check every StarCraft grid cell inside this building's footprint
+    const cs = this.nav.cellSize;
+    const startCol = Math.round((sx - (gridTiles * cs) / 2) / cs);
+    const startRow = Math.round((sy - (gridTiles * cs) / 2) / cs);
+    for (let r = startRow; r < startRow + gridTiles; r++) {
+      for (let c = startCol; c < startCol + gridTiles; c++) {
+        if (this.nav.isBuildCellBlocked(c, r)) {
+          return { ok: false, reason: 'Grid tile blocked', snapX: sx, snapY: sy, gridTiles };
+        }
       }
     }
 
+    // Keep mineral/gas patches unobstructed
+    const half = (gridTiles * cs) / 2;
     for (const r of this.state.resources) {
       if (r.amount <= 0) continue;
-      const minD = def.radius + 26;
-      if (distSq({ x, y }, r) < minD * minD) {
-        return { ok: false, reason: 'Too close to resource', snapX: x, snapY: y };
+      if (Math.abs(r.x - sx) < half + 22 && Math.abs(r.y - sy) < half + 22) {
+        return { ok: false, reason: 'Too close to resource', snapX: sx, snapY: sy, gridTiles };
       }
     }
 
-    return { ok: true, snapX: x, snapY: y };
+    return { ok: true, snapX: sx, snapY: sy, gridTiles };
   }
 
   placeBuilding(team: TeamId, buildingDefId: string, x: number, y: number): BuildingEntity | null {
@@ -383,6 +422,7 @@ export class GameSimulation {
       x: check.snapX,
       y: check.snapY,
       radius: def.radius,
+      gridTiles: check.gridTiles,
       hp: Math.max(20, def.maxHp * 0.15),
       maxHp: def.maxHp,
       shield: 0,
@@ -399,6 +439,7 @@ export class GameSimulation {
       check.gasNode.extractorBuildingId = b.id;
     }
     this.state.buildings.push(b);
+    this.nav.rebuildBuildingFootprints(this.state.buildings);
     this.addEffect('ping', b.x, b.y, b.radius * 1.4, FACTIONS[player.faction].glowColor, 0.5);
     return b;
   }
@@ -741,8 +782,11 @@ export class GameSimulation {
     // 5. Cleanup dead entities
     this.cleanupDead();
 
-    // 6. Update visual effects
+    // 6. Update visual effects & Fog of War
     this.updateEffects(dt);
+    if (this.state.tick % 3 === 0) {
+      this.updateFogOfWar();
+    }
 
     // 7. Recompute supply & check win condition
     this.recomputeSupply();
@@ -1476,7 +1520,11 @@ export class GameSimulation {
 
   private cleanupDead(): void {
     this.state.units = this.state.units.filter((u) => u.hp > 0);
+    const prevBuildings = this.state.buildings.length;
     this.state.buildings = this.state.buildings.filter((b) => b.hp > 0);
+    if (this.state.buildings.length !== prevBuildings) {
+      this.nav.rebuildBuildingFootprints(this.state.buildings);
+    }
   }
 
   private updateEffects(dt: number): void {

@@ -21,10 +21,11 @@ interface CraterDecal {
 
 export class GameRenderer {
   private craters: CraterDecal[] | null = null;
+  private fogCanvas: HTMLCanvasElement | null = null;
+  private fogImgData: ImageData | null = null;
 
   private ensureTerrainDecals(width: number, height: number): CraterDecal[] {
     if (this.craters) return this.craters;
-    // Deterministic planetary craters & basalt basins
     const out: CraterDecal[] = [];
     let seed = 42197;
     const rand = () => {
@@ -43,6 +44,41 @@ export class GameRenderer {
     return out;
   }
 
+  private drawFogOfWar(ctx: CanvasRenderingContext2D, sim: GameSimulation): void {
+    const fog = sim.fog;
+    if (
+      !this.fogCanvas ||
+      this.fogCanvas.width !== fog.cols ||
+      this.fogCanvas.height !== fog.rows
+    ) {
+      this.fogCanvas = document.createElement('canvas');
+      this.fogCanvas.width = fog.cols;
+      this.fogCanvas.height = fog.rows;
+      const fctx = this.fogCanvas.getContext('2d')!;
+      this.fogImgData = fctx.createImageData(fog.cols, fog.rows);
+    }
+
+    const fctx = this.fogCanvas.getContext('2d')!;
+    const data = this.fogImgData!.data;
+    const cells = fog.cells;
+
+    for (let i = 0; i < cells.length; i++) {
+      const state = cells[i];
+      const p = i * 4;
+      data[p] = 7;
+      data[p + 1] = 10;
+      data[p + 2] = 14;
+      // 0 = unexplored dark, 1 = explored dimmed shroud, 2 = active clear vision
+      data[p + 3] = state === 2 ? 0 : state === 1 ? 142 : 242;
+    }
+
+    fctx.putImageData(this.fogImgData!, 0, 0);
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.fogCanvas, 0, 0, fog.cols * fog.cellSize, fog.rows * fog.cellSize);
+    ctx.restore();
+  }
+
   render(
     ctx: CanvasRenderingContext2D,
     sim: GameSimulation,
@@ -52,7 +88,6 @@ export class GameRenderer {
     const w = camera.viewportW;
     const h = camera.viewportH;
 
-    // 1. Deep volcanic space-backdrop outside map edges
     ctx.fillStyle = '#090b0e';
     ctx.fillRect(0, 0, w, h);
 
@@ -80,35 +115,40 @@ export class GameRenderer {
     // 5. Active Waypoint Paths for Selected Units
     this.drawSelectedUnitPaths(ctx, sim);
 
-    // 6. Buildings
+    // 6. Buildings (Enemy buildings only visible once explored!)
     for (let i = 0; i < sim.state.buildings.length; i++) {
       const b = sim.state.buildings[i];
       if (b.x < visLeft || b.x > visRight || b.y < visTop || b.y > visBottom) continue;
+      if (b.team === 1 && !sim.fog.isExplored(b.x, b.y)) continue;
       this.drawBuilding(ctx, sim, b);
     }
 
-    // 7. Support Beams (Medivac / Shield Sentinel)
+    // 7. Support Beams
     this.drawSupportBeams(ctx, sim);
 
-    // 8. Units
+    // 8. Units (Enemy units hidden in Fog of War!)
     for (let i = 0; i < sim.state.units.length; i++) {
       const u = sim.state.units[i];
       if (u.x < visLeft || u.x > visRight || u.y < visTop || u.y > visBottom) continue;
+      if (u.team === 1 && !sim.fog.isVisible(u.x, u.y)) continue;
       this.drawUnit(ctx, sim, u);
     }
 
-    // 9. Projectiles
+    // 9. Projectiles (Enemy projectiles hidden in Fog of War)
     this.drawProjectiles(ctx, sim, visLeft, visRight, visTop, visBottom);
 
     // 10. Visual Effects
     this.drawEffects(ctx, sim);
 
-    // 11. Building Placement Ghost
+    // 11. 3-State Fog of War Layer
+    this.drawFogOfWar(ctx, sim);
+
+    // 12. StarCraft Tile-Grid Building Placement Ghost
     if (overlay.placingBuildingDefId && overlay.placementWorldPos) {
       this.drawPlacementGhost(ctx, sim, overlay.placingBuildingDefId, overlay.placementWorldPos);
     }
 
-    // 12. Live Finger-Drawn Flanking Path + ETA Ticks
+    // 13. Live Finger-Drawn Flanking Path + ETA Ticks (above fog so you can draw routes into fog!)
     if (overlay.drawingPath && overlay.drawingPath.length > 1) {
       this.drawTacticalPathPreview(ctx, sim, overlay.drawingPath, overlay.drawingOrder);
     }
@@ -679,6 +719,7 @@ export class GameRenderer {
   ): void {
     for (const p of sim.state.projectiles) {
       if (p.x < visLeft || p.x > visRight || p.y < visTop || p.y > visBottom) continue;
+      if (p.team === 1 && !sim.fog.isVisible(p.x, p.y)) continue;
       ctx.fillStyle = p.color;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
@@ -739,31 +780,53 @@ export class GameRenderer {
   ): void {
     const def = sim.getBuildingDef(defId);
     const check = sim.canPlaceBuilding(0, defId, pos.x, pos.y);
-    const color = check.ok ? '#4fd18b' : '#e05252';
+    const cs = sim.nav.cellSize;
+    const tiles = check.gridTiles;
+    const footSize = tiles * cs;
 
     ctx.save();
+
+    // Draw surrounding StarCraft tactical build grid (7x7 tile neighborhood)
+    if (!def.mustPlaceNearResource) {
+      const centerCol = Math.floor(check.snapX / cs);
+      const centerRow = Math.floor(check.snapY / cs);
+      for (let dr = -3; dr <= 3; dr++) {
+        for (let dc = -3; dc <= 3; dc++) {
+          const c = centerCol + dc;
+          const r = centerRow + dr;
+          if (c < 0 || r < 0 || c >= sim.nav.cols || r >= sim.nav.rows) continue;
+          const blocked = sim.nav.isBuildCellBlocked(c, r);
+          ctx.fillStyle = blocked ? 'rgba(224, 82, 82, 0.14)' : 'rgba(79, 209, 139, 0.07)';
+          ctx.strokeStyle = blocked ? 'rgba(224, 82, 82, 0.35)' : 'rgba(79, 209, 139, 0.22)';
+          ctx.lineWidth = 1;
+          ctx.fillRect(c * cs, r * cs, cs, cs);
+          ctx.strokeRect(c * cs, r * cs, cs, cs);
+        }
+      }
+    }
+
     ctx.translate(check.snapX, check.snapY);
 
     if (def.attackRange) {
-      ctx.strokeStyle = 'rgba(212, 162, 76, 0.4)';
+      ctx.strokeStyle = 'rgba(212, 162, 76, 0.42)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, def.attackRange, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.fillStyle = check.ok ? 'rgba(79, 209, 139, 0.22)' : 'rgba(224, 82, 82, 0.22)';
+    // Highlight exact snapped StarCraft footprint tile-by-tile
+    const color = check.ok ? '#4fd18b' : '#e05252';
+    ctx.fillStyle = check.ok ? 'rgba(79, 209, 139, 0.32)' : 'rgba(224, 82, 82, 0.32)';
     ctx.strokeStyle = color;
     ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, def.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    ctx.fillRect(-footSize / 2, -footSize / 2, footSize, footSize);
+    ctx.strokeRect(-footSize / 2, -footSize / 2, footSize, footSize);
 
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(check.ok ? def.name : check.reason ?? 'Invalid', 0, -def.radius - 12);
+    ctx.fillText(check.ok ? `${def.name} (${tiles}×${tiles})` : check.reason ?? 'Invalid', 0, -footSize / 2 - 10);
     ctx.restore();
   }
 

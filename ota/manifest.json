@@ -1,10 +1,10 @@
 {
-  "bundleVersion": "0.2.1",
+  "bundleVersion": "0.2.2",
   "minEngineApiVersion": 1,
   "maxEngineApiVersion": 1,
-  "publishedAt": "2026-12-16T11:08:25.688Z",
-  "sha256": "1acb4b3d0165316715d3df91dec1b96b49d23f220a1c8e9752031e08bc225b2e",
-  "signatureBase64": "mXxnnnU855v88iUpNAiwm0gL3Jplyq+vggN2d5v2ncHa6Ru+7D9WEQyy2B8VKJe2rmSkkPWqEI0YsUzQh2QnAQ==",
-  "bundleUrl": "https://raw.githubusercontent.com/n1111ce/MobileRTS/main/ota/bundle-0.2.1.zip",
-  "releaseNotes": "StarFront RTS v0.2.1 signed OTA bundle"
+  "publishedAt": "2026-12-16T11:27:43.916Z",
+  "sha256": "80070c164a7bc467b83bafe29ee294d7b4b7dfdfd600052a984b5b59397189b5",
+  "signatureBase64": "bczpPMykxBiGuckg/5N8ow6QmjbtQEt0VqmvMCr+q1jmpISciCnpF5dE+r2aBFPXy9yYtYwemMwJA/GdSDyfBA==",
+  "bundleUrl": "https://raw.githubusercontent.com/n1111ce/MobileRTS/main/ota/bundle-0.2.2.zip",
+  "releaseNotes": "StarFront RTS v0.2.2 signed OTA bundle"
 }

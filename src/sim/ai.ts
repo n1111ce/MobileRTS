@@ -11,6 +11,11 @@ export class AiCommander {
   private decisionTimer = 1.5;
   private waveTimer = 24;
   private waveCount = 0;
+  readonly passiveTutorialMode: boolean;
+
+  constructor(passiveTutorialMode = false) {
+    this.passiveTutorialMode = passiveTutorialMode;
+  }
 
   update(sim: GameSimulation, dt: number): void {
     if (sim.state.winner !== null) return;
@@ -19,12 +24,17 @@ export class AiCommander {
     this.waveTimer -= dt;
 
     if (this.decisionTimer <= 0) {
-      this.decisionTimer = 1.4;
-      this.runMacro(sim);
-      this.checkBaseDefense(sim);
+      this.decisionTimer = this.passiveTutorialMode ? 4.5 : 1.4;
+      if (this.passiveTutorialMode) {
+        // Gentle training outpost: never attacks South, only defends North base lightly
+        this.checkBaseDefense(sim);
+      } else {
+        this.runMacro(sim);
+        this.checkBaseDefense(sim);
+      }
     }
 
-    if (this.waveTimer <= 0) {
+    if (!this.passiveTutorialMode && this.waveTimer <= 0) {
       this.waveCount++;
       this.waveTimer = Math.max(18, 28 - this.waveCount * 1.2);
       this.launchAttackWave(sim);

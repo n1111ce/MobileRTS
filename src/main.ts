@@ -301,7 +301,7 @@ function showVictoryModal(winner: 0 | 1): void {
 
 function startNewMatch(withTutorial = false): void {
   sim = new GameSimulation(DEFAULT_MAP, selectedPlayerFaction, selectedEnemyFaction);
-  ai = new AiCommander();
+  ai = new AiCommander(withTutorial);
   camera = new Camera(DEFAULT_MAP);
   resizeCanvas();
   deck.rebind(sim, camera);
@@ -484,6 +484,7 @@ function loop(now: number): void {
     while (accumulator >= FIXED_DT && steps < 4) {
       sim.step(FIXED_DT);
       ai.update(sim, FIXED_DT);
+      tutorial.checkState(sim);
       accumulator -= FIXED_DT;
       steps++;
     }

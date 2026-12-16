@@ -403,7 +403,27 @@ export class CommandDeck {
 
   openOverlay(which: Exclude<ActiveOverlay, null>): void {
     this.activeOverlay = which;
-    this.dockEl.classList.add('dimmed');
+    this.dockEl.classList.add('has-open');
+    this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {
+      el.classList.toggle('is-open', el.dataset.orb === which);
+    });
+
+    // Anchor bloom animation directly to the tapped orb's position
+    const originMap: Record<Exclude<ActiveOverlay, null>, string> = {
+      radar: '15% 100%',
+      build: '30% 100%',
+      orders: '50% 100%',
+      train: '70% 100%',
+      units: '85% 100%',
+    };
+    this.overlayCardEl.style.transformOrigin = originMap[which];
+    this.overlayCardEl.classList.toggle('radial-pod', which === 'build' || which === 'orders');
+
+    // Re-trigger bloom animation cleanly when switching orbs directly
+    this.overlayCardEl.style.animation = 'none';
+    void this.overlayCardEl.offsetHeight;
+    this.overlayCardEl.style.animation = '';
+
     this.backdropEl.classList.add('open');
     this.renderActiveOverlay();
   }
@@ -413,7 +433,10 @@ export class CommandDeck {
     this.expandedRadarCanvas = null;
     this.radarDrawPath = null;
     this.flickEl.classList.remove('visible');
-    this.dockEl.classList.remove('dimmed');
+    this.dockEl.classList.remove('has-open');
+    this.dockEl.querySelectorAll<HTMLElement>('.orb-btn').forEach((el) => {
+      el.classList.remove('is-open');
+    });
     this.backdropEl.classList.remove('open');
   }
 
@@ -434,7 +457,7 @@ export class CommandDeck {
     this.overlayCardEl.innerHTML = `
       <div class="overlay-header">
         <span class="overlay-title">Sector Radar (${cols}×${rows})</span>
-        <button class="overlay-close" data-close="1">DONE</button>
+        <span class="overlay-hint">TAP ORB TO CLOSE</span>
       </div>
       <div class="radar-toolbar">
         <button class="pill-btn ${this.radarMode === 'camera' ? 'active' : ''}" data-rm="camera">JUMP VIEW</button>
@@ -447,7 +470,6 @@ export class CommandDeck {
       </div>
     `;
 
-    this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
     this.overlayCardEl.querySelectorAll<HTMLElement>('[data-rm]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.radarMode = btn.dataset.rm as 'camera' | 'command';
@@ -530,33 +552,35 @@ export class CommandDeck {
   private renderBuildOverlay(): void {
     const buildings = this.sim.getFactionBuildings(0);
     const p = this.sim.state.players[0];
+    const center = 143;
+    const ringR = 102;
 
-    const slotsHtml = buildings
-      .map((b) => {
+    const nodesHtml = buildings
+      .map((b, idx) => {
         const prereqOk = !b.requiresBuilding || this.sim.hasCompletedBuilding(0, b.requiresBuilding);
         const canAfford = p.minerals >= b.costMinerals && p.gas >= b.costGas;
         const locked = !prereqOk || !canAfford;
-        const costTxt = b.costGas > 0 ? `◆${b.costMinerals} ⬢${b.costGas}` : `◆${b.costMinerals}`;
+        const costTxt = b.costGas > 0 ? `${b.costMinerals}/${b.costGas}` : `◆${b.costMinerals}`;
+        const ang = (idx / buildings.length) * Math.PI * 2 - Math.PI / 2;
+        const x = Math.round(center + Math.cos(ang) * ringR);
+        const y = Math.round(center + Math.sin(ang) * ringR);
         return `
-          <button class="cs-slot ${locked ? 'locked' : ''}" data-b="${b.id}">
+          <button class="radial-node ${locked ? 'locked' : ''}" data-b="${b.id}" style="left:${x}px;top:${y}px">
             <span class="cs-slot-title">${b.shortName}</span>
             <span class="cs-slot-cost">${costTxt}</span>
-            <span class="cs-slot-sub">${b.name.split(' ')[0]}</span>
           </button>
         `;
       })
       .join('');
 
     this.overlayCardEl.innerHTML = `
-      <div class="overlay-header">
-        <span class="overlay-title">Base Construction</span>
-        <button class="overlay-close" data-close="1">DONE</button>
+      <div class="radial-center-badge">
+        <span>BUILD</span>
+        <span style="font-size:8px;color:#8b949e">GRID</span>
       </div>
-      <div class="cs-grid">${slotsHtml}</div>
-      <div class="section-label">Pick a structure, then tap map or hit thumb-zone AUTO-BUILD</div>
+      ${nodesHtml}
     `;
 
-    this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
     this.overlayCardEl.querySelectorAll<HTMLElement>('[data-b]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const defId = btn.dataset.b!;
@@ -572,36 +596,39 @@ export class CommandDeck {
   }
 
   private renderOrdersOverlay(): void {
-    const orders: { id: OrderType | 'rally' | 'mine'; icon: string; title: string; sub: string }[] = [
-      { id: 'attack_move', icon: '⚔', title: 'Attack-Move', sub: 'Advance & engage' },
-      { id: 'move', icon: '➜', title: 'Flank Move', sub: 'Ignore until end' },
-      { id: 'hold', icon: '🛡', title: 'Hold Ground', sub: 'Stop & defend' },
-      { id: 'retreat', icon: '↩', title: 'Retreat HQ', sub: 'Pull back South' },
-      { id: 'mine', icon: '⛏', title: 'Mine Minerals', sub: 'Return workers' },
-      { id: 'rally', icon: '⚑', title: 'Set Rally', sub: 'New unit spawn' },
+    const orders: { id: OrderType | 'rally' | 'mine'; icon: string; title: string }[] = [
+      { id: 'attack_move', icon: '⚔', title: 'ATK' },
+      { id: 'move', icon: '➜', title: 'FLANK' },
+      { id: 'rally', icon: '⚑', title: 'RALLY' },
+      { id: 'retreat', icon: '↩', title: 'BASE' },
+      { id: 'mine', icon: '⛏', title: 'MINE' },
+      { id: 'hold', icon: '🛡', title: 'HOLD' },
     ];
+    const center = 143;
+    const ringR = 100;
 
-    const html = orders
-      .map(
-        (o) => `
-        <button class="cs-slot ${this.activeOrderMode === o.id ? 'selected-mode' : ''}" data-ord="${o.id}">
-          <span style="font-size:16px">${o.icon}</span>
-          <span class="cs-slot-title">${o.title}</span>
-          <span class="cs-slot-sub">${o.sub}</span>
-        </button>
-      `
-      )
+    const nodesHtml = orders
+      .map((o, idx) => {
+        const ang = (idx / orders.length) * Math.PI * 2 - Math.PI / 2;
+        const x = Math.round(center + Math.cos(ang) * ringR);
+        const y = Math.round(center + Math.sin(ang) * ringR);
+        return `
+          <button class="radial-node ${this.activeOrderMode === o.id ? 'selected-mode' : ''}" data-ord="${o.id}" style="left:${x}px;top:${y}px">
+            <span style="font-size:17px">${o.icon}</span>
+            <span class="cs-slot-title">${o.title}</span>
+          </button>
+        `;
+      })
       .join('');
 
     this.overlayCardEl.innerHTML = `
-      <div class="overlay-header">
-        <span class="overlay-title">Tactical Orders</span>
-        <button class="overlay-close" data-close="1">DONE</button>
+      <div class="radial-center-badge">
+        <span>ORDERS</span>
+        <span style="font-size:8px;color:#8b949e">RADIAL</span>
       </div>
-      <div class="cs-grid">${html}</div>
+      ${nodesHtml}
     `;
 
-    this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
     this.overlayCardEl.querySelectorAll<HTMLElement>('[data-ord]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.ord!;
@@ -681,7 +708,7 @@ export class CommandDeck {
     this.overlayCardEl.innerHTML = `
       <div class="overlay-header">
         <span class="overlay-title">${this.trainTab === 'units' ? 'Train Units' : 'Tech Tree'}</span>
-        <button class="overlay-close" data-close="1">DONE</button>
+        <span class="overlay-hint">TAP ORB TO CLOSE</span>
       </div>
       <div class="radar-toolbar">
         <button class="pill-btn ${this.trainTab === 'units' ? 'active' : ''}" data-tt="units">UNITS</button>
@@ -693,7 +720,6 @@ export class CommandDeck {
       <div class="cs-grid">${bodyHtml}</div>
     `;
 
-    this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
     this.overlayCardEl.querySelectorAll<HTMLElement>('[data-tt]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.trainTab = btn.dataset.tt as 'units' | 'tech';
@@ -724,6 +750,7 @@ export class CommandDeck {
         const id = btn.dataset.up!;
         if (this.sim.startResearch(0, id)) {
           this.callbacks.onToast(`Researching ${this.sim.getUpgradeDef(id).name}`);
+          this.callbacks.onTutorialEvent?.('research_started');
           this.renderTrainOverlay();
         } else {
           const chk = this.sim.canStartResearch(0, id);
@@ -774,7 +801,7 @@ export class CommandDeck {
     this.overlayCardEl.innerHTML = `
       <div class="overlay-header">
         <span class="overlay-title">Unit Roster</span>
-        <button class="overlay-close" data-close="1">DONE</button>
+        <span class="overlay-hint">TAP ORB TO CLOSE</span>
       </div>
       <div class="radar-toolbar">
         <button class="pill-btn" data-sel="combat">ALL</button>
@@ -812,7 +839,6 @@ export class CommandDeck {
       );
     });
 
-    this.overlayCardEl.querySelector('[data-close]')!.addEventListener('click', () => this.closeOverlay());
     this.overlayCardEl.querySelector('[data-clr]')!.addEventListener('click', () => {
       this.sim.clearSelection(0);
       this.callbacks.onToast('Selection cleared');
@@ -1233,10 +1259,12 @@ export class CommandDeck {
 
     const pColor = FACTIONS[this.sim.state.players[0].faction].glowColor;
     for (const b of this.sim.state.buildings) {
+      if (b.team === 1 && !this.sim.fog.isExplored(b.x, b.y)) continue;
       ctx.fillStyle = b.team === 0 ? pColor : '#e05252';
       ctx.fillRect(b.x * sx - 3, b.y * sy - 3, 6, 6);
     }
     for (const u of this.sim.state.units) {
+      if (u.team === 1 && !this.sim.fog.isVisible(u.x, u.y)) continue;
       ctx.fillStyle = u.team === 0 ? (u.selected ? '#4fd18b' : '#58a6ff') : '#f59e0b';
       ctx.fillRect(u.x * sx - 1.5, u.y * sy - 1.5, 3, 3);
     }
@@ -1245,19 +1273,6 @@ export class CommandDeck {
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 2;
     ctx.strokeRect(view.left * sx, view.top * sy, view.width * sx, view.height * sy);
-
-    if (this.joystickVec.x !== 0 || this.joystickVec.y !== 0) {
-      ctx.fillStyle = 'rgba(212, 162, 76, 0.72)';
-      ctx.beginPath();
-      ctx.arc(
-        w / 2 + this.joystickVec.x * 28,
-        h / 2 + this.joystickVec.y * 28,
-        14,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    }
   }
 
   private drawExpandedRadar(): void {
@@ -1275,17 +1290,20 @@ export class CommandDeck {
     ctx.fillStyle = '#0d1015';
     ctx.fillRect(0, 0, w, h);
 
+    // Subtle highlight on the odd center column (Column C)
     const centerCol = Math.floor(map.sectorCols / 2);
     const colW = w / map.sectorCols;
     const rowH = h / map.sectorRows;
     ctx.fillStyle = 'rgba(212, 162, 76, 0.05)';
     ctx.fillRect(centerCol * colW, 0, colW, h);
 
+    // Obstacles
     ctx.fillStyle = '#262c35';
     for (const o of map.obstacles) {
       ctx.fillRect(o.x * sx, o.y * sy, o.w * sx, o.h * sy);
     }
 
+    // Resources
     for (const r of this.sim.state.resources) {
       if (r.amount <= 0) continue;
       ctx.fillStyle = r.kind === 'gas' ? '#4fd18b' : r.rich ? '#e09f3e' : '#58a6ff';
@@ -1294,6 +1312,20 @@ export class CommandDeck {
       ctx.fill();
     }
 
+    // Fog of War overlay on Radar (sampled cleanly every 2 fog cells)
+    const fog = this.sim.fog;
+    const cellW = (fog.cellSize * 2) * sx;
+    const cellH = (fog.cellSize * 2) * sy;
+    for (let r = 0; r < fog.rows; r += 2) {
+      for (let c = 0; c < fog.cols; c += 2) {
+        const st = fog.cells[r * fog.cols + c];
+        if (st === 2) continue;
+        ctx.fillStyle = st === 0 ? 'rgba(4, 6, 9, 0.72)' : 'rgba(4, 6, 9, 0.34)';
+        ctx.fillRect(c * fog.cellSize * sx, r * fog.cellSize * sy, cellW + 1, cellH + 1);
+      }
+    }
+
+    // 5x7 Odd-Column Overlapping Sector Grid Lines
     ctx.strokeStyle = 'rgba(212, 162, 76, 0.45)';
     ctx.lineWidth = 1.2;
     for (let c = 1; c < map.sectorCols; c++) {
@@ -1312,7 +1344,7 @@ export class CommandDeck {
     }
 
     const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
-    ctx.fillStyle = 'rgba(212, 162, 76, 0.45)';
+    ctx.fillStyle = 'rgba(212, 162, 76, 0.5)';
     ctx.font = 'bold 9px monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
@@ -1322,14 +1354,18 @@ export class CommandDeck {
       }
     }
 
+    // Buildings (Enemy buildings only shown once explored!)
     for (const b of this.sim.state.buildings) {
+      if (b.team === 1 && !this.sim.fog.isExplored(b.x, b.y)) continue;
       ctx.fillStyle = b.team === 0 ? '#58a6ff' : '#e05252';
       ctx.beginPath();
       ctx.arc(b.x * sx, b.y * sy, b.radius * sx + 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
+    // Units (Enemy units hidden in Fog of War!)
     for (const u of this.sim.state.units) {
+      if (u.team === 1 && !this.sim.fog.isVisible(u.x, u.y)) continue;
       ctx.fillStyle = u.team === 0 ? (u.selected ? '#4fd18b' : '#7bb8f5') : '#f59e0b';
       ctx.beginPath();
       ctx.arc(u.x * sx, u.y * sy, 2.5, 0, Math.PI * 2);
