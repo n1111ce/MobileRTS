@@ -6,7 +6,7 @@
  * and an Ed25519 signature verified against the pinned public key before activation.
  */
 
-export const APP_VERSION = '0.2.4';
+export const APP_VERSION = '0.2.5';
 export const ENGINE_API_VERSION = 1;
 export const OTA_MANIFEST_URL =
   'https://raw.githubusercontent.com/n1111ce/MobileRTS/main/ota/manifest.json';

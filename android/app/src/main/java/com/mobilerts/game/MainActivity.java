@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(OtaUpdaterPlugin.class);
+        registerPlugin(HapticsNativePlugin.class);
         super.onCreate(savedInstanceState);
 
         SharedPreferences prefs = getSharedPreferences(OtaUpdaterPlugin.PREFS_NAME, Context.MODE_PRIVATE);
