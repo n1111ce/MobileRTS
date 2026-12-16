@@ -12,7 +12,37 @@ export interface RenderOverlayState {
   placementWorldPos: Vec2 | null;
 }
 
+interface CraterDecal {
+  x: number;
+  y: number;
+  r: number;
+  shade: number;
+}
+
 export class GameRenderer {
+  private craters: CraterDecal[] | null = null;
+
+  private ensureTerrainDecals(width: number, height: number): CraterDecal[] {
+    if (this.craters) return this.craters;
+    // Deterministic planetary craters & basalt basins
+    const out: CraterDecal[] = [];
+    let seed = 42197;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 42; i++) {
+      out.push({
+        x: 120 + rand() * (width - 240),
+        y: 120 + rand() * (height - 240),
+        r: 28 + rand() * 88,
+        shade: 0.08 + rand() * 0.14,
+      });
+    }
+    this.craters = out;
+    return out;
+  }
+
   render(
     ctx: CanvasRenderingContext2D,
     sim: GameSimulation,
@@ -22,24 +52,24 @@ export class GameRenderer {
     const w = camera.viewportW;
     const h = camera.viewportH;
 
-    // 1. Background
-    ctx.fillStyle = '#070b14';
+    // 1. Deep volcanic space-backdrop outside map edges
+    ctx.fillStyle = '#090b0e';
     ctx.fillRect(0, 0, w, h);
 
     ctx.save();
-    ctx.translate(w / 2, h / 2);
+    ctx.translate(w / 2, camera.getScreenCenterY());
     ctx.scale(camera.zoom, camera.zoom);
     ctx.translate(-camera.x, -camera.y);
 
     const view = camera.getVisibleWorldRect();
-    const pad = 120;
+    const pad = 140;
     const visLeft = view.left - pad;
     const visRight = view.left + view.width + pad;
     const visTop = view.top - pad;
     const visBottom = view.top + view.height + pad;
 
-    // 2. Battlefield Terrain & Subtle Sector Grid
-    this.drawTerrain(ctx, sim);
+    // 2. Planetary Surface, Craters, Landing Pads, Sector Grid & Fortified Ridges
+    this.drawTerrain(ctx, sim, visLeft, visRight, visTop, visBottom);
 
     // 3. Resources (Mineral Clusters & Gas Geysers)
     this.drawResources(ctx, sim, visLeft, visRight, visTop, visBottom);
@@ -86,37 +116,84 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  private drawTerrain(ctx: CanvasRenderingContext2D, sim: GameSimulation): void {
-    const { width, height, sectorCols, sectorRows, obstacles } = sim.state.map;
+  private drawTerrain(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    visLeft: number,
+    visRight: number,
+    visTop: number,
+    visBottom: number
+  ): void {
+    const { width, height, sectorCols, sectorRows, obstacles, playerStart, enemyStart } =
+      sim.state.map;
 
-    // Main map plate
+    // Oxidized basalt & volcanic regolith surface gradient (tactical military earth-tones)
     const grad = ctx.createLinearGradient(0, 0, 0, height);
-    grad.addColorStop(0, '#120d1d'); // North Enemy Zone tint
-    grad.addColorStop(0.5, '#0c1322'); // Contested Midfield
-    grad.addColorStop(1, '#0a1626'); // South Player Zone tint
+    grad.addColorStop(0, '#1a1516'); // North volcanic ash tint
+    grad.addColorStop(0.5, '#16191d'); // Midfield iron basalt
+    grad.addColorStop(1, '#14191e'); // South slate plateau
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
-    // Subtle tactical grid (120px)
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
+    // Subtle geological craters
+    const craters = this.ensureTerrainDecals(width, height);
+    for (let i = 0; i < craters.length; i++) {
+      const c = craters[i];
+      if (c.x + c.r < visLeft || c.x - c.r > visRight || c.y + c.r < visTop || c.y - c.r > visBottom) {
+        continue;
+      }
+      ctx.fillStyle = `rgba(0, 0, 0, ${c.shade})`;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(212, 162, 76, 0.045)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.r * 0.94, Math.PI * 0.9, Math.PI * 1.9);
+      ctx.stroke();
+    }
+
+    // Industrial landing pads under South & North HQs
+    for (const [start, tint] of [
+      [playerStart, 'rgba(78, 143, 217, 0.14)'],
+      [enemyStart, 'rgba(224, 82, 82, 0.14)'],
+    ] as const) {
+      ctx.save();
+      ctx.translate(start.x, start.y);
+      ctx.fillStyle = '#1c2128';
+      ctx.strokeStyle = tint;
+      ctx.lineWidth = 3;
+      this.drawPolygon(ctx, 8, 130);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(212, 162, 76, 0.16)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 96, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Fine tactical coordinate mesh (125px)
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.035)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let x = 0; x <= width; x += 120) {
+    for (let x = 0; x <= width; x += 125) {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, height);
     }
-    for (let y = 0; y <= height; y += 120) {
+    for (let y = 0; y <= height; y += 125) {
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
     }
     ctx.stroke();
 
-    // Sector grid dividers (matching the 4x6 Radar!)
+    // 5x7 Sector Grid Dividers + Sector Coordinate Watermarks (A1..E7)
     const secW = width / sectorCols;
     const secH = height / sectorRows;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.11)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([12, 16]);
+    ctx.strokeStyle = 'rgba(212, 162, 76, 0.12)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([10, 14]);
     ctx.beginPath();
     for (let c = 1; c < sectorCols; c++) {
       ctx.moveTo(c * secW, 0);
@@ -129,26 +206,52 @@ export class GameRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Map border
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    const colLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+    ctx.fillStyle = 'rgba(212, 162, 76, 0.12)';
+    ctx.font = '700 16px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (let r = 0; r < sectorRows; r++) {
+      for (let c = 0; c < sectorCols; c++) {
+        const sx = c * secW + 14;
+        const sy = r * secH + 12;
+        if (sx < visLeft - 80 || sx > visRight || sy < visTop - 40 || sy > visBottom) continue;
+        ctx.fillText(`${colLetters[c]}${r + 1}`, sx, sy);
+      }
+    }
+
+    // Perimeter fortified border
+    ctx.strokeStyle = 'rgba(212, 162, 76, 0.45)';
     ctx.lineWidth = 4;
     ctx.strokeRect(2, 2, width - 4, height - 4);
 
-    // Obstacles / Ridges
+    // Fortified Basalt Monoliths & Bastion Ridges (extruded 3D look)
     for (const o of obstacles) {
-      ctx.fillStyle = '#182235';
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 3;
+      // Cast shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
       ctx.beginPath();
-      ctx.roundRect(o.x, o.y, o.w, o.h, 14);
+      ctx.roundRect(o.x + 8, o.y + 10, o.w, o.h, 8);
+      ctx.fill();
+
+      // Lower cliff wall
+      ctx.fillStyle = '#22272f';
+      ctx.strokeStyle = '#3c4450';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(o.x, o.y, o.w, o.h, 8);
       ctx.fill();
       ctx.stroke();
 
-      // Inner bevel highlight
-      ctx.fillStyle = '#1e293b';
+      // Upper armored plateau
+      ctx.fillStyle = '#2c333d';
       ctx.beginPath();
-      ctx.roundRect(o.x + 8, o.y + 8, o.w - 16, o.h - 16, 8);
+      ctx.roundRect(o.x + 7, o.y + 6, o.w - 14, o.h - 14, 5);
       ctx.fill();
+
+      // Subtle top rim specular & amber tactical stripe
+      ctx.strokeStyle = 'rgba(212, 162, 76, 0.32)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(o.x + 12, o.y + 11, o.w - 24, o.h - 24);
     }
   }
 
@@ -166,26 +269,25 @@ export class GameRenderer {
       if (r.x < visLeft || r.x > visRight || r.y < visTop || r.y > visBottom) continue;
 
       const ratio = Math.max(0.25, r.amount / r.maxAmount);
-      const scale = 0.65 + ratio * 0.45;
+      const scale = 0.68 + ratio * 0.42;
 
       if (r.kind === 'minerals') {
-        const baseColor = r.rich ? '#f59e0b' : '#38bdf8';
-        const hiColor = r.rich ? '#fef08a' : '#bae6fd';
+        const baseColor = r.rich ? '#e09f3e' : '#3a9fd9';
+        const hiColor = r.rich ? '#fef3c7' : '#d0f0fd';
         ctx.save();
         ctx.translate(r.x, r.y);
         ctx.scale(scale, scale);
 
-        // Glow
-        ctx.fillStyle = r.rich ? 'rgba(245, 158, 11, 0.16)' : 'rgba(56, 189, 248, 0.14)';
+        // Ground mineral vein glow
+        ctx.fillStyle = r.rich ? 'rgba(224, 159, 62, 0.16)' : 'rgba(58, 159, 217, 0.14)';
         ctx.beginPath();
         ctx.arc(0, 0, 26, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crystal shards
         const shards = [
-          [-10, 4, -4, -15, 4, 5],
-          [0, 8, 9, -12, 14, 7],
-          [-14, 7, -11, -6, -4, 9],
+          [-11, 5, -5, -16, 4, 6],
+          [0, 9, 10, -13, 15, 7],
+          [-15, 7, -12, -7, -4, 9],
         ];
         for (const [x1, y1, x2, y2, x3, y3] of shards) {
           ctx.fillStyle = baseColor;
@@ -196,31 +298,31 @@ export class GameRenderer {
           ctx.closePath();
           ctx.fill();
           ctx.strokeStyle = hiColor;
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.3;
           ctx.stroke();
         }
         ctx.restore();
       } else {
-        // Gas Geyser
+        // Vespene-style Plasma Gas Geyser
         ctx.save();
         ctx.translate(r.x, r.y);
         const pulse = 1 + Math.sin(t * 3 + r.id) * 0.08;
-        ctx.fillStyle = r.rich ? 'rgba(16, 185, 129, 0.25)' : 'rgba(34, 197, 94, 0.2)';
+        ctx.fillStyle = r.rich ? 'rgba(79, 209, 139, 0.24)' : 'rgba(46, 173, 107, 0.18)';
         ctx.beginPath();
-        ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2);
+        ctx.arc(0, 0, 27 * pulse, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = '#064e3b';
-        ctx.strokeStyle = '#34d399';
+        ctx.fillStyle = '#0e2920';
+        ctx.strokeStyle = '#4fd18b';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(0, 0, 18, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = '#6ee7b7';
+        ctx.fillStyle = '#9ae6b4';
         ctx.beginPath();
-        ctx.arc(0, 0, 8 * pulse, 0, Math.PI * 2);
+        ctx.arc(0, 0, 7.5 * pulse, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -232,18 +334,17 @@ export class GameRenderer {
     const t = sim.state.elapsedTime;
     ctx.save();
     ctx.translate(rp.x, rp.y);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+    ctx.strokeStyle = 'rgba(212, 162, 76, 0.75)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(0, 0, 14 + Math.sin(t * 4) * 3, 0, Math.PI * 2);
     ctx.stroke();
-    // Flag icon
     ctx.beginPath();
     ctx.moveTo(0, 10);
     ctx.lineTo(0, -14);
     ctx.lineTo(13, -8);
     ctx.lineTo(0, -2);
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#d4a24c';
     ctx.fill();
     ctx.stroke();
     ctx.restore();
@@ -256,14 +357,14 @@ export class GameRenderer {
     let drawnCount = 0;
     for (const u of sim.state.units) {
       if (u.team !== 0 || !u.selected || u.waypoints.length === 0) continue;
-      if (drawnCount > 24) break; // keep large army selection clean visually
+      if (drawnCount > 24) break;
       drawnCount++;
       ctx.strokeStyle =
         u.order === 'attack_move'
-          ? 'rgba(244, 63, 94, 0.45)'
+          ? 'rgba(224, 82, 82, 0.52)'
           : u.order === 'retreat'
-          ? 'rgba(251, 191, 36, 0.45)'
-          : 'rgba(52, 211, 153, 0.45)';
+          ? 'rgba(212, 162, 76, 0.52)'
+          : 'rgba(79, 209, 139, 0.52)';
       ctx.beginPath();
       ctx.moveTo(u.x, u.y);
       for (const wp of u.waypoints) {
@@ -278,33 +379,55 @@ export class GameRenderer {
   private drawBuilding(ctx: CanvasRenderingContext2D, sim: GameSimulation, b: BuildingEntity): void {
     const def: BuildingDef = sim.getBuildingDef(b.defId);
     const faction = FACTIONS[sim.state.players[b.team].faction];
-    const teamColor = b.team === 0 ? faction.primaryColor : '#ef4444';
-    const accent = b.team === 0 ? faction.secondaryColor : '#fca5a5';
+    const teamColor = b.team === 0 ? faction.primaryColor : '#d94848';
+    const accent = b.team === 0 ? faction.secondaryColor : '#f59e0b';
+    const t = sim.state.elapsedTime;
 
     ctx.save();
     ctx.translate(b.x, b.y);
     ctx.globalAlpha = b.buildProgress < 1 ? 0.55 + b.buildProgress * 0.45 : 1;
 
-    // Ground shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
     ctx.beginPath();
-    ctx.arc(3, 5, b.radius + 3, 0, Math.PI * 2);
+    ctx.arc(4, 6, b.radius + 4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Base chassis (octagon for HQ/Factory, rounded square for Barracks/Tech, circle for Extractor/Turret)
-    ctx.fillStyle = '#0f172a';
+    // Base chassis
+    ctx.fillStyle = '#181c22';
     ctx.strokeStyle = teamColor;
     ctx.lineWidth = 3;
 
-    if (def.role === 'hq' || def.role === 'factory') {
+    if (def.role === 'hq') {
+      // Multi-tiered Armored Command Citadel
       this.drawPolygon(ctx, 8, b.radius);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = teamColor;
-      ctx.globalAlpha *= 0.35;
-      this.drawPolygon(ctx, 8, b.radius * 0.65);
+
+      // Inner armored deck
+      ctx.fillStyle = '#242a33';
+      this.drawPolygon(ctx, 8, b.radius * 0.72);
       ctx.fill();
-      ctx.globalAlpha = 1;
+
+      // Rotating tactical radar sweep inside HQ
+      ctx.save();
+      ctx.rotate(t * 1.4);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-b.radius * 0.45, 0);
+      ctx.lineTo(b.radius * 0.45, 0);
+      ctx.stroke();
+      ctx.restore();
+    } else if (def.role === 'factory') {
+      this.drawPolygon(ctx, 8, b.radius);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#262d37';
+      ctx.fillRect(-b.radius * 0.55, -b.radius * 0.4, b.radius * 1.1, b.radius * 0.8);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-b.radius * 0.55, -b.radius * 0.4, b.radius * 1.1, b.radius * 0.8);
     } else if (def.role === 'turret' || def.role === 'extractor') {
       ctx.beginPath();
       ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
@@ -312,25 +435,28 @@ export class GameRenderer {
       ctx.stroke();
       ctx.fillStyle = accent;
       ctx.beginPath();
-      ctx.arc(0, 0, b.radius * 0.38, 0, Math.PI * 2);
+      ctx.arc(0, 0, b.radius * 0.36, 0, Math.PI * 2);
       ctx.fill();
     } else {
+      // Chamfered military bay
       ctx.beginPath();
-      ctx.roundRect(-b.radius * 0.88, -b.radius * 0.88, b.radius * 1.76, b.radius * 1.76, 8);
+      ctx.roundRect(-b.radius * 0.88, -b.radius * 0.88, b.radius * 1.76, b.radius * 1.76, 6);
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = '#232932';
+      ctx.fillRect(-b.radius * 0.58, -b.radius * 0.58, b.radius * 1.16, b.radius * 1.16);
     }
 
-    // Short label inside building
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 11px sans-serif';
+    // Crisp tactical stencil code
+    ctx.fillStyle = '#eef2f6';
+    ctx.font = '700 11px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(def.shortName, 0, 0);
 
-    // Build / Production progress ring
+    // Build / Production / Research progress arc
     if (b.buildProgress < 1) {
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = '#58a6ff';
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(0, 0, b.radius + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * b.buildProgress);
@@ -338,7 +464,7 @@ export class GameRenderer {
     } else if (b.queue.length > 0) {
       const q = b.queue[0];
       const pct = 1 - q.remaining / Math.max(0.1, q.totalTime);
-      ctx.strokeStyle = '#34d399';
+      ctx.strokeStyle = '#4fd18b';
       ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.arc(0, 0, b.radius + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
@@ -346,7 +472,7 @@ export class GameRenderer {
     } else if (b.researchQueue.length > 0) {
       const rq = b.researchQueue[0];
       const pct = 1 - rq.remaining / Math.max(0.1, rq.totalTime);
-      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeStyle = '#d4a24c';
       ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.arc(0, 0, b.radius + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
@@ -355,25 +481,39 @@ export class GameRenderer {
 
     ctx.restore();
 
-    // Health & Shield bar
     if (b.hp < b.maxHp || b.shield < b.maxShield || b.buildProgress < 1) {
-      this.drawHealthBar(ctx, b.x, b.y - b.radius - 12, b.radius * 1.8, b.hp, b.maxHp, b.shield, b.maxShield);
+      this.drawHealthBar(
+        ctx,
+        b.x,
+        b.y - b.radius - 12,
+        b.radius * 1.8,
+        b.hp,
+        b.maxHp,
+        b.shield,
+        b.maxShield
+      );
     }
   }
 
   private drawUnit(ctx: CanvasRenderingContext2D, sim: GameSimulation, u: UnitEntity): void {
     const def: UnitDef = sim.getUnitDef(u.defId);
     const faction = FACTIONS[sim.state.players[u.team].faction];
-    const teamColor = u.team === 0 ? faction.primaryColor : '#ef4444';
-    const accent = u.team === 0 ? faction.secondaryColor : '#fca5a5';
+    const teamColor = u.team === 0 ? faction.primaryColor : '#d94848';
+    const accent = u.team === 0 ? faction.secondaryColor : '#fbbf24';
 
     ctx.save();
     ctx.translate(u.x, u.y);
 
-    // Selection ring
+    // Subtle ground drop shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    ctx.arc(2, 3, u.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Selection tactical bracket ring
     if (u.selected && u.team === 0) {
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#4fd18b';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(0, 0, u.radius + 5, 0, Math.PI * 2);
       ctx.stroke();
@@ -381,29 +521,32 @@ export class GameRenderer {
 
     ctx.rotate(u.angle);
 
-    // Unit silhouette by shape
+    // Unit chassis
     ctx.fillStyle = teamColor;
-    ctx.strokeStyle = '#0f172a';
+    ctx.strokeStyle = '#0d1015';
     ctx.lineWidth = 1.6;
 
     switch (def.shape) {
       case 'tank':
       case 'immortal': {
-        // Heavy armored hull + turret barrel
         ctx.beginPath();
-        ctx.roundRect(-u.radius, -u.radius * 0.78, u.radius * 2, u.radius * 1.56, 4);
+        ctx.roundRect(-u.radius, -u.radius * 0.8, u.radius * 2, u.radius * 1.6, 3);
         ctx.fill();
         ctx.stroke();
+        // Armored treads
+        ctx.fillStyle = '#1f242c';
+        ctx.fillRect(-u.radius * 0.9, -u.radius * 0.85, u.radius * 1.8, 3.5);
+        ctx.fillRect(-u.radius * 0.9, u.radius * 0.52, u.radius * 1.8, 3.5);
+        // Cannon barrel & turret cap
         ctx.fillStyle = accent;
-        ctx.fillRect(0, -3, u.radius + 8, 6);
+        ctx.fillRect(0, -2.8, u.radius + 9, 5.6);
         ctx.beginPath();
-        ctx.arc(0, 0, u.radius * 0.45, 0, Math.PI * 2);
+        ctx.arc(0, 0, u.radius * 0.46, 0, Math.PI * 2);
         ctx.fill();
         break;
       }
       case 'colossus':
       case 'ultra': {
-        // Massive Tier-3 juggernaut
         this.drawPolygon(ctx, 6, u.radius);
         ctx.fill();
         ctx.stroke();
@@ -411,19 +554,18 @@ export class GameRenderer {
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(u.radius * 0.4, -u.radius * 0.7);
-        ctx.lineTo(u.radius * 1.25, -u.radius * 0.35);
+        ctx.lineTo(u.radius * 1.28, -u.radius * 0.32);
         ctx.moveTo(u.radius * 0.4, u.radius * 0.7);
-        ctx.lineTo(u.radius * 1.25, u.radius * 0.35);
+        ctx.lineTo(u.radius * 1.28, u.radius * 0.32);
         ctx.stroke();
         break;
       }
       case 'zergling':
       case 'scout': {
-        // Fast chevron / arrowhead raider
         ctx.beginPath();
-        ctx.moveTo(u.radius * 1.25, 0);
+        ctx.moveTo(u.radius * 1.3, 0);
         ctx.lineTo(-u.radius, -u.radius * 0.85);
-        ctx.lineTo(-u.radius * 0.45, 0);
+        ctx.lineTo(-u.radius * 0.4, 0);
         ctx.lineTo(-u.radius, u.radius * 0.85);
         ctx.closePath();
         ctx.fill();
@@ -431,25 +573,23 @@ export class GameRenderer {
         break;
       }
       case 'baneling': {
-        // Glowing acid orb
-        ctx.fillStyle = '#84cc16';
+        ctx.fillStyle = '#a6e22e';
         ctx.beginPath();
         ctx.arc(0, 0, u.radius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#ecfccb';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#f7fee7';
+        ctx.lineWidth = 1.8;
         ctx.stroke();
         break;
       }
       case 'support':
       case 'sentinel': {
-        // Hovering support craft with cross / ring
         ctx.beginPath();
         ctx.arc(0, 0, u.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = '#34d399';
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#4fd18b';
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
         ctx.moveTo(-5, 0);
         ctx.lineTo(5, 0);
@@ -459,13 +599,12 @@ export class GameRenderer {
         break;
       }
       case 'worker': {
-        // Compact worker + glowing mineral crystal if carrying
         ctx.beginPath();
-        ctx.roundRect(-u.radius * 0.85, -u.radius * 0.85, u.radius * 1.7, u.radius * 1.7, 4);
+        ctx.roundRect(-u.radius * 0.85, -u.radius * 0.85, u.radius * 1.7, u.radius * 1.7, 3);
         ctx.fill();
         ctx.stroke();
         if (u.carryMinerals > 1) {
-          ctx.fillStyle = '#38bdf8';
+          ctx.fillStyle = '#58a6ff';
           ctx.beginPath();
           ctx.arc(u.radius * 0.7, 0, 4.5, 0, Math.PI * 2);
           ctx.fill();
@@ -473,15 +612,13 @@ export class GameRenderer {
         break;
       }
       default: {
-        // Infantry / Trooper / Zealot / Stalker / Roach / Hydra
         ctx.beginPath();
         ctx.arc(0, 0, u.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        // Forward weapon/visor indicator
         ctx.fillStyle = accent;
         ctx.beginPath();
-        ctx.arc(u.radius * 0.55, 0, u.radius * 0.36, 0, Math.PI * 2);
+        ctx.arc(u.radius * 0.52, 0, u.radius * 0.34, 0, Math.PI * 2);
         ctx.fill();
         break;
       }
@@ -489,20 +626,18 @@ export class GameRenderer {
 
     ctx.restore();
 
-    // Control group badge (G1/G2/G3)
     if (u.team === 0 && u.controlGroup > 0) {
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#11151b';
       ctx.beginPath();
       ctx.arc(u.x + u.radius * 0.8, u.y - u.radius * 0.8, 6.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#fbbf24';
-      ctx.font = 'bold 9px sans-serif';
+      ctx.fillStyle = '#d4a24c';
+      ctx.font = 'bold 9px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(u.controlGroup), u.x + u.radius * 0.8, u.y - u.radius * 0.8);
     }
 
-    // Health & shield bar when damaged or selected
     if (u.selected || u.hp < u.maxHp || u.shield < u.maxShield) {
       this.drawHealthBar(
         ctx,
@@ -524,7 +659,7 @@ export class GameRenderer {
       if (!target) continue;
       const def = sim.getUnitDef(u.defId);
       ctx.save();
-      ctx.strokeStyle = def.healPerSec ? 'rgba(52, 211, 153, 0.85)' : 'rgba(34, 211, 238, 0.85)';
+      ctx.strokeStyle = def.healPerSec ? 'rgba(79, 209, 139, 0.85)' : 'rgba(61, 214, 208, 0.85)';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(u.x, u.y);
@@ -549,7 +684,6 @@ export class GameRenderer {
       ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
       ctx.fill();
 
-      // Short tracer tail
       const dx = p.targetX - p.x;
       const dy = p.targetY - p.y;
       const d = Math.hypot(dx, dy) || 1;
@@ -582,7 +716,7 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(e.x, e.y, e.radius * (0.4 + t * 0.75), 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#ffffff';
+        ctx.strokeStyle = '#fef3c7';
         ctx.globalAlpha = alpha * 0.8;
         ctx.lineWidth = 2;
         ctx.stroke();
@@ -605,29 +739,29 @@ export class GameRenderer {
   ): void {
     const def = sim.getBuildingDef(defId);
     const check = sim.canPlaceBuilding(0, defId, pos.x, pos.y);
-    const color = check.ok ? '#34d399' : '#f43f5e';
+    const color = check.ok ? '#4fd18b' : '#e05252';
 
     ctx.save();
     ctx.translate(check.snapX, check.snapY);
 
     if (def.attackRange) {
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+      ctx.strokeStyle = 'rgba(212, 162, 76, 0.4)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, def.attackRange, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.fillStyle = check.ok ? 'rgba(52, 211, 153, 0.25)' : 'rgba(244, 63, 94, 0.25)';
+    ctx.fillStyle = check.ok ? 'rgba(79, 209, 139, 0.22)' : 'rgba(224, 82, 82, 0.22)';
     ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(0, 0, def.radius, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 12px sans-serif';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(check.ok ? def.name : check.reason ?? 'Invalid', 0, -def.radius - 12);
     ctx.restore();
@@ -640,18 +774,17 @@ export class GameRenderer {
     order: OrderType
   ): void {
     const color =
-      order === 'attack_move' ? '#fb7185' : order === 'retreat' ? '#fbbf24' : '#34d399';
+      order === 'attack_move' ? '#e05252' : order === 'retreat' ? '#d4a24c' : '#4fd18b';
     const minSpeed = sim.getSelectedMinSpeed(0);
     const totalLen = computePathLength(points);
     const etaSec = totalLen / Math.max(20, minSpeed);
 
     ctx.save();
-    // Outer glow curve
     ctx.strokeStyle = color;
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4.5;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.globalAlpha = 0.85;
+    ctx.globalAlpha = 0.88;
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);
     for (let i = 1; i < points.length; i++) {
@@ -659,17 +792,16 @@ export class GameRenderer {
     }
     ctx.stroke();
 
-    // Time-tick dots every 2.5 seconds along the drawn course!
+    // Time-tick markers every 2.5s
     const tickSpacing = minSpeed * 2.5;
     const ticks = samplePathAtInterval(points, tickSpacing);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#fef3c7';
     for (const pt of ticks) {
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Arrowhead + ETA pill at destination
     const end = points[points.length - 1];
     const prev = points[Math.max(0, points.length - 2)];
     const ang = Math.atan2(end.y - prev.y, end.x - prev.x);
@@ -687,18 +819,17 @@ export class GameRenderer {
     ctx.fill();
     ctx.restore();
 
-    // Floating ETA badge for timing flanks!
     const label = `${order === 'attack_move' ? 'ATK' : 'FLANK'} ${etaSec.toFixed(1)}s`;
     ctx.globalAlpha = 1;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.fillStyle = 'rgba(14, 17, 22, 0.94)';
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(end.x - 46, end.y - 44, 92, 26, 8);
+    ctx.roundRect(end.x - 48, end.y - 44, 96, 26, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 12px sans-serif';
+    ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, end.x, end.y - 31);
@@ -718,16 +849,16 @@ export class GameRenderer {
   ): void {
     const h = 4;
     const left = cx - width / 2;
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+    ctx.fillStyle = 'rgba(9, 11, 14, 0.9)';
     ctx.fillRect(left - 1, cy - 1, width + 2, maxShield > 0 ? h * 2 + 2 : h + 2);
 
     const hpRatio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
-    ctx.fillStyle = hpRatio > 0.5 ? '#22c55e' : hpRatio > 0.25 ? '#eab308' : '#ef4444';
+    ctx.fillStyle = hpRatio > 0.5 ? '#4fd18b' : hpRatio > 0.25 ? '#d4a24c' : '#e05252';
     ctx.fillRect(left, cy, width * hpRatio, h);
 
     if (maxShield > 0) {
       const shRatio = Math.max(0, Math.min(1, shield / Math.max(1, maxShield)));
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = '#3dd6d0';
       ctx.fillRect(left, cy + h, width * shRatio, h - 1);
     }
   }

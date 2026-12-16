@@ -2,12 +2,16 @@ import type { MapDef } from '../data/types';
 import { clamp, lerp, type Vec2 } from '../sim/vec';
 
 /**
- * Portrait RTS Camera with Overlapping Sector Grid Navigation.
+ * Portrait RTS Camera with Odd-Column Overlapping Sector Grid Navigation (5x7).
  *
- * The map (e.g. 2400x3600) is divided into sectorCols x sectorRows (4x6).
- * Default zoom sizes the viewport to ~1.4x a sector's width so jumping to any
- * sector smoothly centers on it while overlapping ~20% into neighboring
- * up/down/left/right sectors—never blocky, never cutting fights on borders.
+ * Key ergonomic guarantees:
+ * 1. Because sectorCols (5) is odd, Column 2 is dead-center—your South HQ,
+ *    the central lane, and Enemy North HQ can always be centered cleanly.
+ * 2. Accounts for the bottom 5-orb thumb dock (~175px) via a vertical visual
+ *    safe-center offset, so centering on your base or army puts them right in
+ *    the unobstructed middle of the screen instead of under your thumbs.
+ * 3. Viewport width covers ~1.45x one sector width, giving ~22% overlap into
+ *    adjacent sectors on every side.
  */
 export class Camera {
   x: number;
@@ -19,12 +23,15 @@ export class Camera {
   viewportW = 400;
   viewportH = 800;
 
+  // Screen-space vertical offset so world focus sits cleanly above the bottom 5-orb dock
+  private readonly safeCenterOffsetY = -58;
+
   readonly map: MapDef;
 
   constructor(map: MapDef) {
     this.map = map;
     this.x = map.playerStart.x;
-    this.y = map.playerStart.y - 120;
+    this.y = map.playerStart.y;
     this.targetX = this.x;
     this.targetY = this.y;
   }
@@ -32,9 +39,8 @@ export class Camera {
   resize(cssWidth: number, cssHeight: number): void {
     this.viewportW = Math.max(1, cssWidth);
     this.viewportH = Math.max(1, cssHeight);
-    // Size default zoom so viewport width shows ~1.42 sector widths (giving ~21% overlap each side)
     const sectorW = this.map.width / this.map.sectorCols;
-    const desiredWorldWidth = sectorW * 1.42;
+    const desiredWorldWidth = sectorW * 1.46;
     const baseZoom = this.viewportW / desiredWorldWidth;
     this.targetZoom = clamp(baseZoom, 0.35, 1.4);
     if (this.zoom === 1) {
@@ -43,12 +49,17 @@ export class Camera {
     this.clampTargets();
   }
 
+  getScreenCenterY(): number {
+    return this.viewportH / 2 + this.safeCenterOffsetY;
+  }
+
   getVisibleWorldRect(): { left: number; top: number; width: number; height: number } {
     const w = this.viewportW / this.zoom;
     const h = this.viewportH / this.zoom;
+    const centerScreenY = this.getScreenCenterY();
     return {
       left: this.x - w / 2,
-      top: this.y - h / 2,
+      top: this.y - centerScreenY / this.zoom,
       width: w,
       height: h,
     };
@@ -76,14 +87,11 @@ export class Camera {
   }
 
   private clampTargets(): void {
-    const halfW = this.viewportW / (2 * this.targetZoom);
-    const halfH = this.viewportH / (2 * this.targetZoom);
-    const minX = Math.min(this.map.width / 2, halfW * 0.72);
-    const maxX = Math.max(this.map.width / 2, this.map.width - halfW * 0.72);
-    const minY = Math.min(this.map.height / 2, halfH * 0.65);
-    const maxY = Math.max(this.map.height / 2, this.map.height - halfH * 0.65);
-    this.targetX = clamp(this.targetX, minX, maxX);
-    this.targetY = clamp(this.targetY, minY, maxY);
+    // Allow centering cleanly on edge sectors (including South HQ at y=3120 and North HQ at y=380)
+    const padX = 160;
+    const padY = 180;
+    this.targetX = clamp(this.targetX, padX, this.map.width - padX);
+    this.targetY = clamp(this.targetY, padY, this.map.height - padY);
   }
 
   update(dt: number): void {
@@ -96,14 +104,14 @@ export class Camera {
   screenToWorld(sx: number, sy: number): Vec2 {
     return {
       x: (sx - this.viewportW / 2) / this.zoom + this.x,
-      y: (sy - this.viewportH / 2) / this.zoom + this.y,
+      y: (sy - this.getScreenCenterY()) / this.zoom + this.y,
     };
   }
 
   worldToScreen(wx: number, wy: number): Vec2 {
     return {
       x: (wx - this.x) * this.zoom + this.viewportW / 2,
-      y: (wy - this.y) * this.zoom + this.viewportH / 2,
+      y: (wy - this.y) * this.zoom + this.getScreenCenterY(),
     };
   }
 }

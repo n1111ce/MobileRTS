@@ -5,9 +5,9 @@ export const FACTIONS: Record<FactionId, FactionDef> = {
     id: 'terran',
     name: 'Terran Vanguard',
     tagline: 'Versatile firepower, Siege Tank artillery & Medivac sustain',
-    primaryColor: '#3b82f6',
-    secondaryColor: '#93c5fd',
-    glowColor: '#60a5fa',
+    primaryColor: '#4e8fd9',
+    secondaryColor: '#e5a93c',
+    glowColor: '#7bb8f5',
     buildings: [
       {
         id: 't_hq',
@@ -427,9 +427,9 @@ export const FACTIONS: Record<FactionId, FactionDef> = {
     id: 'swarm',
     name: 'Xeno Swarm',
     tagline: 'Relentless Zergling flanks, Baneling bursts & Ultralisk juggernauts',
-    primaryColor: '#d946ef',
-    secondaryColor: '#f472b6',
-    glowColor: '#e879f9',
+    primaryColor: '#c2365c',
+    secondaryColor: '#a6e22e',
+    glowColor: '#f28ca6',
     buildings: [
       {
         id: 'z_hq',
@@ -848,9 +848,9 @@ export const FACTIONS: Record<FactionId, FactionDef> = {
     id: 'aetheris',
     name: 'Aetheris Conclave',
     tagline: 'Elite energy-shielded warriors, Immortals & Colossus laser sweeps',
-    primaryColor: '#f59e0b',
-    secondaryColor: '#22d3ee',
-    glowColor: '#fbbf24',
+    primaryColor: '#d9a441',
+    secondaryColor: '#3dd6d0',
+    glowColor: '#fde68a',
     buildings: [
       {
         id: 'p_hq',

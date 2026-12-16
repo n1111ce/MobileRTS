@@ -416,9 +416,11 @@ export class CommandDeck {
   }
 
   private renderRadarOverlay(): void {
+    const cols = this.sim.state.map.sectorCols;
+    const rows = this.sim.state.map.sectorRows;
     this.overlayCardEl.innerHTML = `
       <div class="overlay-header">
-        <span class="overlay-title">Sector Radar (4×6)</span>
+        <span class="overlay-title">Sector Radar (${cols}×${rows})</span>
         <button class="overlay-close" data-close="1">DONE</button>
       </div>
       <div class="radar-toolbar">
@@ -428,7 +430,7 @@ export class CommandDeck {
         <button class="pill-btn danger" data-snap="front">BATTLE</button>
       </div>
       <div class="radar-canvas-wrap">
-        <canvas width="320" height="480"></canvas>
+        <canvas width="300" height="420"></canvas>
       </div>
     `;
 
@@ -921,11 +923,18 @@ export class CommandDeck {
     const sx = w / map.width;
     const sy = h / map.height;
 
-    ctx.fillStyle = '#070d1a';
+    ctx.fillStyle = '#0d1015';
     ctx.fillRect(0, 0, w, h);
 
+    // Subtle highlight on the odd center column (Column C) for instant spatial orientation
+    const centerCol = Math.floor(map.sectorCols / 2);
+    const colW = w / map.sectorCols;
+    const rowH = h / map.sectorRows;
+    ctx.fillStyle = 'rgba(212, 162, 76, 0.05)';
+    ctx.fillRect(centerCol * colW, 0, colW, h);
+
     // Obstacles
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = '#262c35';
     for (const o of map.obstacles) {
       ctx.fillRect(o.x * sx, o.y * sy, o.w * sx, o.h * sy);
     }
@@ -933,33 +942,45 @@ export class CommandDeck {
     // Resources
     for (const r of this.sim.state.resources) {
       if (r.amount <= 0) continue;
-      ctx.fillStyle = r.kind === 'gas' ? '#10b981' : r.rich ? '#f59e0b' : '#0284c7';
+      ctx.fillStyle = r.kind === 'gas' ? '#4fd18b' : r.rich ? '#e09f3e' : '#58a6ff';
       ctx.beginPath();
       ctx.arc(r.x * sx, r.y * sy, r.rich ? 3.5 : 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 4x6 Overlapping Sector Grid Lines (Matching Sketch 2!)
-    ctx.strokeStyle = 'rgba(45, 212, 191, 0.55)';
-    ctx.lineWidth = 1.5;
+    // 5x7 Odd-Column Overlapping Sector Grid Lines
+    ctx.strokeStyle = 'rgba(212, 162, 76, 0.45)';
+    ctx.lineWidth = 1.2;
     for (let c = 1; c < map.sectorCols; c++) {
-      const gx = (c / map.sectorCols) * w;
+      const gx = c * colW;
       ctx.beginPath();
       ctx.moveTo(gx, 0);
       ctx.lineTo(gx, h);
       ctx.stroke();
     }
     for (let r = 1; r < map.sectorRows; r++) {
-      const gy = (r / map.sectorRows) * h;
+      const gy = r * rowH;
       ctx.beginPath();
       ctx.moveTo(0, gy);
       ctx.lineTo(w, gy);
       ctx.stroke();
     }
 
+    // Sector labels (A1..E7)
+    const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+    ctx.fillStyle = 'rgba(212, 162, 76, 0.45)';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (let r = 0; r < map.sectorRows; r++) {
+      for (let c = 0; c < map.sectorCols; c++) {
+        ctx.fillText(`${letters[c]}${r + 1}`, c * colW + 4, r * rowH + 3);
+      }
+    }
+
     // Buildings
     for (const b of this.sim.state.buildings) {
-      ctx.fillStyle = b.team === 0 ? '#3b82f6' : '#facc15';
+      ctx.fillStyle = b.team === 0 ? '#58a6ff' : '#e05252';
       ctx.beginPath();
       ctx.arc(b.x * sx, b.y * sy, b.radius * sx + 2.5, 0, Math.PI * 2);
       ctx.fill();
@@ -967,7 +988,7 @@ export class CommandDeck {
 
     // Units
     for (const u of this.sim.state.units) {
-      ctx.fillStyle = u.team === 0 ? (u.selected ? '#34d399' : '#60a5fa') : '#f43f5e';
+      ctx.fillStyle = u.team === 0 ? (u.selected ? '#4fd18b' : '#7bb8f5') : '#f59e0b';
       ctx.beginPath();
       ctx.arc(u.x * sx, u.y * sy, 2.5, 0, Math.PI * 2);
       ctx.fill();
@@ -975,13 +996,13 @@ export class CommandDeck {
 
     // Current overlapping camera viewport
     const view = this.camera.getVisibleWorldRect();
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 2;
     ctx.strokeRect(view.left * sx, view.top * sy, view.width * sx, view.height * sy);
 
-    // Cross-map flanking path preview on radar!
+    // Cross-map flanking path preview on radar
     if (this.radarDrawPath && this.radarDrawPath.length > 1) {
-      ctx.strokeStyle = '#34d399';
+      ctx.strokeStyle = '#4fd18b';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(this.radarDrawPath[0].x * sx, this.radarDrawPath[0].y * sy);

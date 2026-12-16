@@ -55,9 +55,11 @@ function updateStatusBanner(): void {
   if (placingBuildingDefId) {
     const def = sim.getBuildingDef(placingBuildingDefId);
     statusBanner.innerHTML = `
-      <span>Build: ${def.name}</span>
-      <button class="auto-btn" data-act="auto">AUTO-PLACE</button>
-      <button data-act="cancel">✕</button>
+      <span>Build: <b>${def.name}</b></span>
+      <div class="status-banner-actions">
+        <button class="auto-btn" data-act="auto">AUTO-BUILD</button>
+        <button data-act="cancel">CANCEL</button>
+      </div>
     `;
     statusBanner.classList.add('visible');
     statusBanner.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
@@ -71,7 +73,9 @@ function updateStatusBanner(): void {
   } else if (rallyMode) {
     statusBanner.innerHTML = `
       <span>Tap map to set Rally Point</span>
-      <button data-act="cancel">✕</button>
+      <div class="status-banner-actions">
+        <button data-act="cancel">CANCEL</button>
+      </div>
     `;
     statusBanner.classList.add('visible');
     statusBanner.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
@@ -157,13 +161,51 @@ const modalEl = document.createElement('div');
 modalEl.className = 'fullscreen-modal';
 appEl.appendChild(modalEl);
 
+function showTutorialModal(isMidMatch = false): void {
+  modalEl.innerHTML = `
+    <div class="modal-box">
+      <div class="game-logo">
+        <h1>FIELD MANUAL</h1>
+        <p>Two-Thumb Controls &amp; Tactics</p>
+      </div>
+      <div class="tutorial-card">
+        <div class="tutorial-item">
+          <h4>1. THE 5-ORB THUMB ARC (TAP vs FLICK)</h4>
+          <p><b>Tap</b> any orb to open its full command grid. <b>Hold &amp; Drag</b> any orb to fire an instant Counter-Strike style flick shortcut without opening menus.</p>
+        </div>
+        <div class="tutorial-item">
+          <h4>2. RADAR ORB (FAR LEFT) — 5×7 ODD GRID</h4>
+          <p><b>Tap</b> for the 5×7 Sector Radar: Column <b>C</b> is dead-center (your HQ is <b>C7</b>, midfield is <b>C4</b>, enemy HQ is <b>C1</b>). Tap any square to glide there smoothly with neighbor overlap. <b>Drag</b> the orb like a joystick for fine camera pan.</p>
+        </div>
+        <div class="tutorial-item">
+          <h4>3. DRAW FLANKING COURSES + LIVE ETA</h4>
+          <p>Drag across the battlefield (or switch Radar to <b>DRAW FLANK</b>) to sketch a curved flanking path. White dots mark every <b>2.5 seconds</b> of travel with a live <b>ETA timer</b>—time Group 1's center push to collide right as Group 2 hits the enemy rear!</p>
+        </div>
+        <div class="tutorial-item">
+          <h4>4. BUILD &amp; TRAIN WHILE WATCHING BATTLES</h4>
+          <p><b>BUILD</b> opens fixed base slots—use the thumb-zone <b>AUTO-BUILD</b> bar right above the orbs to drop Supply, Refineries, or Factories at base without panning home. <b>TRAIN</b> queues units &amp; tech upgrades remotely and can auto-assign new units to <b>G1–G3</b>.</p>
+        </div>
+        <div class="tutorial-item">
+          <h4>5. UNITS ORB (FAR RIGHT) — SPECIALIZED MICRO</h4>
+          <p>Tap to grab <b>ALL ARMY</b>, Groups <b>G1–G3</b>, or specific unit roles (e.g. only <b>Siege/AoE</b> or <b>Raiders</b>). Toggle <b>ASSIGN TO G#</b> to save your current selection into a group.</p>
+        </div>
+      </div>
+      <button class="primary-cta" data-back="1">BACK TO COMMAND MENU</button>
+    </div>
+  `;
+  modalEl.classList.remove('hidden');
+  modalEl.querySelector('[data-back]')!.addEventListener('click', () => {
+    showLaunchModal(isMidMatch);
+  });
+}
+
 function showLaunchModal(isMidMatch = false): void {
   const fCards = FACTION_LIST.map(
     (f) => `
-    <div class="faction-card ${selectedPlayerFaction === f.id ? 'selected' : ''}" data-pf="${f.id}">
+    <div class="faction-card ${selectedPlayerFaction === f.id ? 'selected' : ''}" data-pf="${f.id}" style="border-left-color:${f.primaryColor}">
       <h3 style="color:${f.glowColor}">
         <span>${f.name}</span>
-        <span style="font-size:11px;opacity:0.8">${f.id.toUpperCase()}</span>
+        <span style="font-size:10px;opacity:0.8">${f.id.toUpperCase()}</span>
       </h3>
       <p>${f.tagline}</p>
     </div>
@@ -182,16 +224,13 @@ function showLaunchModal(isMidMatch = false): void {
     <div class="modal-box">
       <div class="game-logo">
         <h1>STARFRONT RTS</h1>
-        <p>Portrait Mobile Command • South vs North</p>
+        <p>Tactical Portrait Command • South vs North</p>
       </div>
       ${fCards}
       <div class="radar-toolbar" style="margin-bottom:0">${enemyBtns}</div>
       <button class="primary-cta" data-start="1">${isMidMatch ? 'START NEW MATCH' : 'DEPLOY TO BATTLEFIELD'}</button>
-      ${isMidMatch ? '<button class="pill-btn" data-resume="1" style="padding:11px">RESUME CURRENT MATCH</button>' : ''}
-      <div class="controls-tip">
-        <b>5-Orb Thumb Arc:</b> Tap any orb to expand • Drag to flick/pan.<br/>
-        <b>Draw Flanks:</b> Drag across the battlefield to draw custom curved routes with live ETA!
-      </div>
+      ${isMidMatch ? '<button class="secondary-cta" data-resume="1">RESUME CURRENT MATCH</button>' : ''}
+      <button class="secondary-cta" data-tutorial="1">HOW TO PLAY / CONTROLS TUTORIAL</button>
     </div>
   `;
   modalEl.classList.remove('hidden');
@@ -212,6 +251,10 @@ function showLaunchModal(isMidMatch = false): void {
 
   modalEl.querySelector('[data-start]')!.addEventListener('click', () => {
     startNewMatch();
+  });
+
+  modalEl.querySelector('[data-tutorial]')!.addEventListener('click', () => {
+    showTutorialModal(isMidMatch);
   });
 
   const resumeBtn = modalEl.querySelector('[data-resume]');
